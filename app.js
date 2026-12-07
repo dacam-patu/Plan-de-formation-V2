@@ -94,12 +94,12 @@ function savePref(){ try{ localStorage.setItem(PREF_KEY, JSON.stringify({current
 
 function canEditPlan(id){ const m=DB&&DB.meta&&DB.meta[id]; return !!(m && m.canEdit); }
 function canEditCurrent(){ return !!(plan && canEditPlan(DB.currentId)); }
-/* Droits donnés par un admin (⋯ → Administration). Sans eux, un professeur consulte
-   les plans et peut en dupliquer un pour travailler sur sa propre copie. */
-function canCreate(){ return !!(me && (me.role==='admin' || me.can_create)); }      // démarrer un plan neuf
+/* Tout compte connecté peut créer un plan (vierge, d'après un modèle, ou en dupliquant
+   un plan) : il en est alors le propriétaire. Modifier les plans publiés par d'autres
+   demande en revanche un droit donné par un admin (⋯ → Administration). */
+function canCreate(){ return !!me; }
 function canEditPublished(){ return !!(me && (me.role==='admin' || me.can_edit)); } // modifier les plans publiés
-function refuseCreate(){ if(canCreate()) return false;
-  toast("Votre compte ne peut pas créer de nouveau plan. Vous pouvez dupliquer un plan (⋯ → Dupliquer) et modifier votre copie."); return true; }
+function refuseCreate(){ if(canCreate()) return false; toast("Connectez-vous pour créer un plan."); return true; }
 function isOwnerOrAdmin(id){ const m=DB.meta&&DB.meta[id]; return !!(m && (m.owner===me.id || (me&&me.role==='admin'))); }
 
 async function cloudLoad(){
@@ -1233,7 +1233,7 @@ function openAdminPanel(){
       body.appendChild(buildInviteBlock(data));
       const sepC=document.createElement("div"); sepC.style.cssText="height:1px;background:var(--line);margin:16px 0 14px"; body.appendChild(sepC);
       const info=document.createElement("div"); info.className="hint"; info.style.margin="0 0 10px";
-      info.textContent=data.length+" compte(s). Choisissez le rôle de chacun. Un professeur consulte les plans et peut en dupliquer un pour modifier sa copie ; cochez ce que vous lui permettez en plus :"; body.appendChild(info);
+      info.textContent=data.length+" compte(s). Choisissez le rôle de chacun. Un professeur consulte les plans publiés et peut créer les siens (plan vierge, ou copie d'un plan) ; cochez la case pour lui permettre en plus de modifier les plans publiés par d'autres :"; body.appendChild(info);
       const list=document.createElement("div"); list.className="list";
       data.forEach(u=>{
         const row=document.createElement("div"); row.className="trow";
@@ -1261,7 +1261,7 @@ function openAdminPanel(){
             toast("Droits mis à jour : "+(u.full_name||u.email)+" (pris en compte à sa prochaine ouverture du site)");
             if(u.id===me.id){ me.can_create=d.can_create; me.can_edit=d.can_edit; updateUserBar(); } };
           l.append(cb,document.createTextNode(txt)); return l; };
-        rights.append(mkBox("can_create","Créer un nouveau plan"), mkBox("can_edit","Modifier les plans publiés"));
+        rights.append(mkBox("can_edit","Modifier les plans publiés"));
         const paintRights=()=>{ rights.style.display = u.role==="admin" ? "none" : "flex"; };   // un admin a tous les droits
         paintRights(); sel.addEventListener("change",()=>setTimeout(paintRights,600));
         who.appendChild(rights);
@@ -2715,7 +2715,6 @@ function updateUserBar(){
   $("#userEmail").textContent=me.name||me.email;
   const b=$("#userRole"); b.textContent = me.role==="admin" ? "Admin" : "Professeur";
   b.className="badge-role"+(me.role==="admin"?" admin":"");
-  const bn=$("#btnNew"); if(bn) bn.style.display = canCreate() ? "" : "none";   // « Nouveau plan » : droit donné par un admin
 }
 
 /* =========================================================================

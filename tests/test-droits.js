@@ -1,8 +1,8 @@
 /* Vérifie les droits d'un professeur côté appli :
-   - sans droit : lecture seule sur les plans existants, mais duplication permise,
-     et la copie est modifiable ;
+   - sans droit : lecture seule sur les plans existants, mais création et
+     duplication permises, et la copie est modifiable ;
    - « Modifier les plans publiés » : ouvre l'édition des plans publiés seulement ;
-   - « Créer un nouveau plan » : ouvre le bouton Nouveau plan. */
+   - créer un plan neuf est permis à tout compte connecté. */
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
@@ -49,7 +49,7 @@ function check(name, cond, extra) {
     await ev(S, 'cloudLoad()');
     check('le plan publie est en lecture seule', ev(S, "canEditPlan('pub')") === false);
     check('le plan partage avec lui reste modifiable', ev(S, "canEditPlan('part')") === true);
-    check('il ne peut pas demarrer un plan neuf', ev(S, 'canCreate()') === false);
+    check('il peut demarrer un plan neuf (vierge)', ev(S, 'canCreate()') === true);
     ev(S, "DB.currentId='pub'; plan=DB.plans.pub; duplicatePlan();");
     await ev(S, 'flushSaves()');
     check('il peut dupliquer le plan publie', ev(S, 'plan.name') === 'Plan publie (copie)' && created.includes('Plan publie (copie)'), created);
@@ -62,18 +62,10 @@ function check(name, cond, extra) {
     const S = load({ id: 'u2', role: 'prof', can_create: false, can_edit: true, email: 'q@x', name: 'Q' });
     await ev(S, 'cloudLoad()');
     check('le plan publie devient modifiable', ev(S, "canEditPlan('pub')") === true);
-    check('toujours pas de plan neuf', ev(S, 'canCreate()') === false);
+    check('il peut aussi demarrer un plan neuf', ev(S, 'canCreate()') === true);
   }
 
-  console.log('\n[3] Droit « Creer un nouveau plan »');
-  {
-    const S = load({ id: 'u3', role: 'prof', can_create: true, can_edit: false, email: 'r@x', name: 'R' });
-    await ev(S, 'cloudLoad()');
-    check('il peut demarrer un plan neuf', ev(S, 'canCreate()') === true);
-    check('le plan publie reste en lecture seule', ev(S, "canEditPlan('pub')") === false);
-  }
-
-  console.log('\n[4] Administrateur');
+  console.log('\n[3] Administrateur');
   {
     const S = load({ id: 'admin', role: 'admin', email: 'a@x', name: 'A' });
     await ev(S, 'cloudLoad()');

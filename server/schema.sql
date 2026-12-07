@@ -18,8 +18,8 @@ create table if not exists users (
 
 -- Sessions de connexion. On ne stocke que l'empreinte du jeton, jamais le jeton.
 /* Droits accordés à un professeur par un administrateur (un admin les a tous) :
-   can_create = démarrer un plan neuf (dupliquer un plan reste permis à tous) ;
-   can_edit = modifier les plans publiés. */
+   can_edit = modifier les plans publiés. can_create ne sert plus (tout compte
+   peut créer un plan) ; la colonne est gardée pour ne rien casser. */
 alter table users add column if not exists can_create boolean not null default false;
 alter table users add column if not exists can_edit   boolean not null default false;
 

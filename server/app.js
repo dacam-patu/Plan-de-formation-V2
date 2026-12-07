@@ -271,10 +271,8 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
       return { ok: true };
     }],
 
-    /* Droits d'un professeur, donnés par un admin. can_edit : modifier les plans publiés
-       (vérifié ici). can_create : démarrer un plan neuf ; l'appli s'en sert pour proposer
-       ou non « Nouveau plan », mais le serveur accepte toute création, car dupliquer un
-       plan pour travailler sur sa copie est permis à tous. */
+    /* Droit d'un professeur, donné par un admin : can_edit = modifier les plans publiés.
+       (can_create est conservé en base mais ne sert plus : tout compte peut créer un plan.) */
     ['PUT', /^\/users\/([^/]+)\/rights$/, 'admin', async ({ params, body }) => {
       const id = params[0];
       if (!UUID.test(id)) throw new HttpError(400, 'Identifiant de compte invalide.');

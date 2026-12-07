@@ -107,6 +107,8 @@ Plan de formation V2/
   - **Co-éditeurs** : les personnes autorisées peuvent **modifier** le plan.
 - Un plan qu'un collègue vous a ouvert affiche le badge **👥 Partagé avec vous**.
 - **Panneau admin** (⋯ → *Administration*) : liste des comptes, changement de rôle, logo de l'établissement, messagerie.
+- **Nouveau plan sur 1, 2 ou 3 ans** : 2 ans pour un BTS, 3 ans pour un bac pro (Seconde TNE, Première MELEC,
+  Terminale MELEC), avec un modèle de lignes « Bac pro MELEC » (pôles d'activités, compétences, unités générales).
 - **Inviter des collègues** (panneau admin) : cocher les professeurs du plan ouvert (ou ajouter d'autres adresses),
   relire le message, puis l'envoyer. Les adresses déjà inscrites ne sont pas relancées ; les réponses reviennent à l'admin.
 - Sur une base neuve, **le premier compte créé est administrateur**.

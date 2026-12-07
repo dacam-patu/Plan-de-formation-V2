@@ -1834,6 +1834,16 @@ function libelleSemaine(numero, iso){
   const meme=a.getFullYear()===b.getFullYear();
   return "Semaine "+numero+" — du "+jour(a,!meme)+" au "+jour(b,true);
 }
+/* Nom des années d'un cursus : 3 ans = bac pro (seconde de la famille de métiers
+   « Transitions numérique et énergétique », puis première et terminale MELEC). */
+function yearNames(n){ return n===3 ? ["Seconde TNE","Première MELEC","Terminale MELEC"] : ["1ʳᵉ année","2ᵉ année"]; }
+/* Lignes du modèle Bac pro MELEC : les trois pôles d'activités du référentiel
+   (JO du 8 mars 2024), les compétences, puis les unités d'enseignement général. */
+const MELEC_ROWS=["Pôle 1 – Préparation des opérations à réaliser (bloc 1, U2)","Pôle 2 – Réalisation et mise en service d'une installation (bloc 2, U31)",
+  "Pôle 3 – Maintenance d'une installation (bloc 3, U32)","Compétences mobilisées (C1 à C13)","Connaissances associées","PFMP (22 semaines sur les trois années)",
+  "Mathématiques (U11)","Physique-chimie (U12)","Économie-gestion (U33)","Prévention santé environnement (U34)","Langue vivante (U4)","Français (U51)",
+  "Histoire-géographie et EMC (U52)","Arts appliqués et cultures artistiques (U6)","Éducation physique et sportive (U7)"];
+function melecRows(){ return MELEC_ROWS.map(label=>({label, activities:[]})); }
 /* Libellés de lignes (matières) du modèle BTS, par année */
 function templateRows(yearIdx){
   try{
@@ -2026,7 +2036,7 @@ function newBlankPlan(){
       </div>
       <div class="field">
         <label>Durée du cursus</label>
-        <select id="npDur"><option value="2" selected>2 ans (BTS — 1ʳᵉ + 2ᵉ année)</option><option value="1">1 an</option></select>
+        <select id="npDur"><option value="2" selected>2 ans (BTS — 1ʳᵉ + 2ᵉ année)</option><option value="3">3 ans (Bac pro — Seconde, Première, Terminale)</option><option value="1">1 an</option></select>
       </div>
       <div class="field">
         <label>Vacances scolaires</label>
@@ -2055,16 +2065,18 @@ function newBlankPlan(){
     }
     baseSel.innerHTML="";
     const oT=document.createElement("option"); oT.value="__tpl__"; oT.textContent="Modèle BTS (matières vides)"; baseSel.appendChild(oT);
+    const oM=document.createElement("option"); oM.value="__melec__"; oM.textContent="Modèle Bac pro MELEC (pôles, compétences, matières vides)"; baseSel.appendChild(oM);
     const oE=document.createElement("option"); oE.value="__empty__"; oE.textContent="Plan vierge (quelques lignes)"; baseSel.appendChild(oE);
     DB.order.forEach(id=>{ const o=document.createElement("option"); o.value=id; o.textContent="Repartir de : "+DB.plans[id].name; baseSel.appendChild(o); });
     const refresh=()=>{
       const sy=+ySel.value, n=+dur.value, base=baseSel.value;
-      nm.value = nm.dataset.touched ? nm.value : `BTS Électrotechnique ${sy}-${sy+n}`;
+      if(n===3 && base==="__tpl__" && !baseSel.dataset.touched){ baseSel.value="__melec__"; }   // un cursus de 3 ans = bac pro
+      nm.value = nm.dataset.touched ? nm.value : (n===3 ? `BAC PRO MELEC ${sy}-${sy+n}` : `BTS Électrotechnique ${sy}-${sy+n}`);
       const otez=vac.checked;
       const lines=[], manquantes=[], partielles=new Set();
       for(let i=0;i<n;i++){
         const s=sy+i, tot=generateSchoolYearWeeks(s).length, v=vacancesDe(s);
-        let txt=`${i===0?"1ʳᵉ":"2ᵉ"} année : <b>${s}-${s+1}</b> — ${tot} semaines réelles`;
+        let txt=`${yearNames(n)[i]} : <b>${s}-${s+1}</b> — ${tot} semaines réelles`;
         if(otez && v){
           const enleve=generateSchoolYearWeeks(s).filter(w=>v.off.includes(+w.week)).length;
           txt+=` → <b>${tot-enleve}</b> après retrait de ${enleve} semaines de vacances`;
@@ -2077,19 +2089,20 @@ function newBlankPlan(){
       let note="";
       if(manquantes.length) note+=`<br><br>⚠️ Calendrier officiel pas encore publié pour ${manquantes.join(" et ")} : ces années gardent toutes leurs semaines. Vous les ajusterez par ⋯ → Semaines de l'année.`;
       if(partielles.size) note+=`<br><br>ℹ️ Semaines à cheval sur des vacances, <b>conservées</b> (à vous de voir) : ${[...partielles].sort((a,b)=>a-b).map(w=>"S"+w).join(", ")}.`;
-      if(base!=="__tpl__" && base!=="__empty__" && DB.plans[base]) note+=`<br><br>📋 Le contenu (activités, bandes, profs) de « ${esc(DB.plans[base].name)} » sera repris et replacé sur le nouveau calendrier.`;
+      if(DB.plans[base]) note+=`<br><br>📋 Le contenu (activités, bandes, profs) de « ${esc(DB.plans[base].name)} » sera repris et replacé sur le nouveau calendrier.`;
       prev.innerHTML="📅 "+lines.join("<br>")+note;
     };
     nm.oninput=()=>{ nm.dataset.touched="1"; };
-    ySel.onchange=refresh; dur.onchange=refresh; baseSel.onchange=refresh; vac.onchange=refresh; refresh();
+    ySel.onchange=refresh; dur.onchange=refresh; baseSel.onchange=()=>{ baseSel.dataset.touched="1"; refresh(); }; vac.onchange=refresh; refresh();
     const create=document.createElement("button"); create.className="primary"; create.textContent="Créer le plan";
     create.onclick=()=>{
       const sy=+ySel.value, n=+dur.value, base=baseSel.value;
-      const name=nm.value.trim()||`BTS ${sy}-${sy+n}`;
-      const semsFor=i=>i===0?["SEMESTRE 1","SEMESTRE 2"]:["SEMESTRE 3","SEMESTRE 4"];
-      const labFor=(i,s)=>`${i===0?"1ʳᵉ":"2ᵉ"} année · ${s}-${s+1}`;
+      const name=nm.value.trim()||`${n===3?"BAC PRO":"BTS"} ${sy}-${sy+n}`;
+      /* Bac pro (3 ans) : deux semestres par classe ; BTS : semestres 1 à 4 sur le cursus */
+      const semsFor=i=>(n===3||i===0)?["SEMESTRE 1","SEMESTRE 2"]:["SEMESTRE 3","SEMESTRE 4"];
+      const labFor=(i,s)=>`${yearNames(n)[i]} · ${s}-${s+1}`;
       let p;
-      if(base!=="__tpl__" && base!=="__empty__" && DB.plans[base]){
+      if(DB.plans[base]){
         const src=clone(DB.plans[base]);
         p={ name, font:src.font, fontSize:src.fontSize, colWidth:src.colWidth, teachers:src.teachers||[], years:[] };
         for(let i=0;i<n;i++){
@@ -2105,7 +2118,7 @@ function newBlankPlan(){
         for(let i=0;i<n;i++){
           const s=sy+i;
           p.years.push({ label:labFor(i,s), semesters:semsFor(i), startYear:s, weeks:generateSchoolYearWeeks(s),
-            rows: base==="__tpl__" ? templateRows(i) : [{label:"Systèmes / Projets",activities:[]},{label:"Enseignement",activities:[]},{label:"Physique appliquée",activities:[]}],
+            rows: base==="__tpl__" ? templateRows(i) : base==="__melec__" ? melecRows() : [{label:"Systèmes / Projets",activities:[]},{label:"Enseignement",activities:[]},{label:"Physique appliquée",activities:[]}],
             bands:[] });
         }
       }

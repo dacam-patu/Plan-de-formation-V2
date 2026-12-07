@@ -3,3 +3,5 @@ node_modules/
 server/.dev-data/
 # Listes nominatives (noms et e-mails de collegues) : jamais sur GitHub
 docs/*.csv
+docs/*.xlsx
+docs/*.pdf

@@ -1310,47 +1310,50 @@ function buildInviteBlock(accounts){
   box.appendChild(hint);
 
   /* ---- 1. les professeurs du plan ouvert, à cocher ---- */
-  const profs=(plan&&plan.teachers)||[];
-  const rows=[];                       // {email, box, status}
-  const picker=document.createElement("div"); picker.className="list"; picker.style.marginBottom="8px";
-  profs.forEach(t=>{
-    const email=(t.email||"").toLowerCase();
-    const lab=document.createElement("label"); lab.className="trow";
-    lab.style.cssText="display:flex;margin:0;font-weight:400;cursor:"+(email?"pointer":"default");   // .field label est en bloc par défaut
-    const cb=document.createElement("input"); cb.type="checkbox"; cb.style.cssText="width:16px;height:16px;flex:none;margin:0";
-    const who=document.createElement("div"); who.style.cssText="flex:1;min-width:0";
-    const status=document.createElement("span"); status.className="hint"; status.style.cssText="word-break:break-all";
-    who.innerHTML="<b>"+esc(t.name)+"</b><br>"; who.appendChild(status);
-    if(!email){ cb.disabled=true; status.textContent="pas d'adresse e-mail"; lab.style.opacity=".6"; }
-    else if(inscrits.has(email)){ cb.disabled=true; status.textContent=email+" — déjà inscrit ✓"; lab.style.opacity=".6"; }
-    else { cb.checked=true; status.textContent=email; rows.push({email, box:cb, status}); }
-    cb.onchange=()=>paint();
-    lab.append(cb,who); picker.appendChild(lab);
-  });
-  if(profs.length){
+  const rows=[];                       // {email, box, status} des professeurs invitables
+  const zone=document.createElement("div"); box.appendChild(zone);
+  let paint=()=>{};
+  function drawPicker(){
+    const profs=(plan&&plan.teachers)||[];
+    rows.length=0; zone.innerHTML="";
+    if(!profs.length){
+      const h=document.createElement("div"); h.className="hint"; h.style.marginBottom="8px";
+      h.textContent="Ce plan n'a pas encore de professeurs (bouton « Professeurs » pour en importer). Vous pouvez tout de même inviter des adresses ci-dessous.";
+      zone.appendChild(h); return;
+    }
     const tools=document.createElement("div"); tools.className="hint"; tools.style.cssText="display:flex;gap:12px;margin-bottom:6px";
     const mkLink=(txt,val)=>{ const a=document.createElement("a"); a.href="#"; a.textContent=txt; a.style.color="var(--brand)";
       a.onclick=e=>{ e.preventDefault(); rows.forEach(r=>{ if(!r.box.disabled) r.box.checked=val; }); paint(); }; return a; };
     tools.append(mkLink("Tout cocher",true), mkLink("Tout décocher",false));
-    box.append(tools,picker);
-    if(profs.some(t=>!t.email)){
-      const h=document.createElement("div"); h.className="hint"; h.style.marginBottom="8px";
-      h.textContent="Pour renseigner les adresses manquantes : bouton « Professeurs », puis saisissez l'adresse sous le nom, "+
-        "ou réimportez votre fichier NOM;Prénom;e-mail (les adresses se rattachent aux professeurs déjà présents, sans doublon).";
-      box.appendChild(h);
+    const picker=document.createElement("div"); picker.className="list"; picker.style.marginBottom="8px";
+    profs.forEach(t=>{
+      const email=(t.email||"").toLowerCase();
+      const lab=document.createElement("label"); lab.className="trow";
+      lab.style.cssText="display:flex;margin:0;font-weight:400;cursor:"+(email?"pointer":"default");   // .field label est en bloc par défaut
+      const cb=document.createElement("input"); cb.type="checkbox"; cb.style.cssText="width:16px;height:16px;flex:none;margin:0";
+      const who=document.createElement("div"); who.style.cssText="flex:1;min-width:0";
+      const status=document.createElement("span"); status.className="hint"; status.style.cssText="word-break:break-all";
+      who.innerHTML="<b>"+esc(t.name)+"</b><br>"; who.appendChild(status);
+      if(!email){ cb.disabled=true; status.textContent="pas d'adresse e-mail"; lab.style.opacity=".6"; }
+      else if(inscrits.has(email)){ cb.disabled=true; status.textContent=email+" — déjà inscrit ✓"; lab.style.opacity=".6"; }
+      else { cb.checked=true; status.textContent=email; rows.push({email, box:cb, status}); }
+      cb.onchange=()=>paint();
+      lab.append(cb,who); picker.appendChild(lab);
+    });
+    zone.append(tools,picker);
+    const sans=profs.filter(t=>!t.email).length;
+    if(sans){
+      const h=document.createElement("div"); h.className="auth-msg err"; h.style.cssText="margin:0 0 8px;min-height:0";
+      h.textContent="⚠️ "+sans+" professeur(s) sans adresse e-mail : on ne peut pas les cocher. Cliquez sur le bouton ci-dessous "+
+        "et choisissez votre fichier NOM;Prénom;e-mail — les adresses se rattachent toutes seules aux bons professeurs.";
+      zone.appendChild(h);
     }
-  } else {
-    const h=document.createElement("div"); h.className="hint"; h.style.marginBottom="8px";
-    h.textContent="Ce plan n'a pas encore de professeurs (bouton « Professeurs » pour en importer). Vous pouvez tout de même inviter des adresses ci-dessous.";
-    box.appendChild(h);
   }
 
-  /* ---- 2. d'autres adresses, saisies ou tirées d'un fichier ---- */
-  const other=document.createElement("div"); other.className="hint"; other.style.margin="4px 0"; other.textContent="Autres adresses (facultatif) :";
-  const list=document.createElement("textarea"); list.rows=2; list.placeholder="prenom.nom@ac-reunion.fr"; list.style.cssText="min-height:0;height:58px";
-  const row1=document.createElement("div"); row1.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
-  const bFile=document.createElement("button"); bFile.textContent="⬆ Adresses depuis un fichier .csv";
-  row1.append(bFile);
+  /* ---- 2. le fichier d'adresses, et d'autres adresses saisies à la main ---- */
+  const bFile=document.createElement("button"); bFile.textContent="⬆ Charger les adresses depuis un fichier .csv";
+  const other=document.createElement("div"); other.className="hint"; other.style.margin="10px 0 4px"; other.textContent="Autres adresses (facultatif) :";
+  const list=document.createElement("textarea"); list.rows=2; list.placeholder="prenom.nom@ac-reunion.fr"; list.style.cssText="min-height:0;height:58px;margin-bottom:8px";
 
   /* ---- 3. le message, à relire ---- */
   const subject=document.createElement("input"); subject.type="text"; subject.maxLength=150; subject.value="Plan de formation — accès au site";
@@ -1362,18 +1365,29 @@ function buildInviteBlock(accounts){
     "Cordialement,\n"+((me&&me.name)||"");
   const bSend=document.createElement("button"); bSend.className="primary"; bSend.style.marginTop="8px";
   const report=document.createElement("div"); report.className="hint"; report.style.cssText="margin-top:8px;white-space:pre-wrap";
-  box.append(other,list,row1,subject,message,bSend,report);
+  box.append(bFile,other,list,subject,message,bSend,report);
 
   const chosen=()=>[...new Set([...rows.filter(r=>r.box.checked&&!r.box.disabled).map(r=>r.email), ...extractEmails(list.value)])];
-  const paint=()=>{ const n=chosen().length;
+  paint=()=>{ const n=chosen().length;
     bSend.textContent = n ? "✉️ Envoyer l'invitation à "+n+" personne(s)" : "✉️ Envoyer l'invitation (cochez au moins une personne)";
     bSend.disabled = !n; };
-  list.oninput=paint; paint();
+  list.oninput=paint; drawPicker(); paint();
+
+  /* Le fichier complète l'adresse des professeurs du plan (reconnus par leur nom) ;
+     les adresses qui ne correspondent à aucun professeur vont dans « Autres adresses ». */
   bFile.onclick=()=>pickTextFile(txt=>{
-    const deja=new Set(rows.map(r=>r.email));
-    const all=[...new Set([...extractEmails(list.value), ...extractEmails(txt)])].filter(e=>!deja.has(e));   // déjà dans les cases à cocher
-    list.value=all.join("\n"); paint();
-    toast(all.length ? all.length+" autre(s) adresse(s) ajoutée(s)" : "Aucune adresse nouvelle dans ce fichier");
+    const profs=(plan&&plan.teachers)||[];
+    let completes=0; const prises=new Set(profs.map(t=>(t.email||"").toLowerCase()).filter(Boolean));
+    parseTeachers(txt).forEach(p=>{
+      if(!p.email) return;
+      const t=profs.find(t=>t.name.toLowerCase()===p.name.toLowerCase());
+      if(t && !t.email && canEditCurrent()){ t.email=p.email; prises.add(p.email); completes++; }
+    });
+    if(completes){ persistDebounced(); drawPicker(); }
+    const autres=[...new Set([...extractEmails(list.value), ...extractEmails(txt)])].filter(e=>!prises.has(e));
+    list.value=autres.join("\n"); paint();
+    toast(completes ? completes+" professeur(s) ont maintenant leur adresse"+(autres.length?" ; "+autres.length+" autre(s) adresse(s) ajoutée(s)":"")
+        : autres.length ? autres.length+" adresse(s) ajoutée(s) dans « Autres adresses »" : "Aucune adresse nouvelle dans ce fichier");
   });
   bSend.onclick=async()=>{
     const emails=chosen();

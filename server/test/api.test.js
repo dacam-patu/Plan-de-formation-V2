@@ -79,6 +79,17 @@ function client(base) {
   check('le mot de passe est stocke hache (bcrypt)', /^\$2[aby]\$/.test(raw.rows[0].password_hash), raw.rows[0]);
 
   console.log('\n[2] Visibilite des plans');
+  r = await bob('GET', '/api/me');
+  check('un nouveau professeur n a aucun droit particulier', r.data.user.can_create === false && r.data.user.can_edit === false, r.data);
+  r = await bob('POST', '/api/plans', plan('Plan de Bob', { id: P1 }));
+  check('sans droit particulier, un professeur peut enregistrer un plan a lui (copie d un plan)', r.status === 200, r);
+  r = await bob('PUT', '/api/users/' + B + '/rights', { can_create: true, can_edit: false });
+  check('un professeur ne peut pas se donner un droit (403)', r.status === 403, r);
+  r = await alice('PUT', '/api/users/' + B + '/rights', { can_create: 'oui', can_edit: false });
+  check('des droits mal formes sont refuses (400)', r.status === 400, r);
+  r = await alice('PUT', '/api/users/' + B + '/rights', { can_create: true, can_edit: false });
+  check('l admin donne a Bob le droit de creer des plans', r.status === 200 && r.data.can_create === true, r);
+  await alice('PUT', '/api/users/' + C + '/rights', { can_create: true, can_edit: false });
   r = await bob('POST', '/api/plans', plan('Plan de Bob', { id: P1 }));
   check('Bob cree un plan', r.status === 200 && typeof r.data.updated_at === 'string', r);
   let rev = r.data.updated_at;
@@ -138,6 +149,29 @@ function client(base) {
   r = await alice('DELETE', '/api/plans/' + P1);
   r = await bob('GET', '/api/plans');
   check('l admin peut supprimer le plan d un autre', r.status === 200 && r.data.length === 0, r);
+
+  console.log('\n[4 bis] Droit de modifier les plans publies');
+  const P9 = '99999999-9999-4999-8999-999999999999';
+  r = await alice('POST', '/api/plans', plan('Plan commun', { id: P9 }));
+  let rev9 = r.data.updated_at;
+  await alice('PUT', '/api/users/' + C + '/rights', { can_create: false, can_edit: true });
+  r = await carol('PUT', '/api/plans/' + P9, plan('Carol', { rev: rev9 }));
+  check('le droit de modifier ne montre pas un plan non publie (404)', r.status === 404, r);
+  await alice('PUT', '/api/plans/' + P9 + '/published', { published: true });
+  r = await bob('PUT', '/api/plans/' + P9, plan('Bob', { rev: rev9 }));
+  check('plan publie : un professeur sans le droit reste en lecture seule (403)', r.status === 403, r);
+  r = await carol('GET', '/api/plans/' + P9); rev9 = r.data.updated_at;
+  r = await carol('PUT', '/api/plans/' + P9, plan('Plan commun, revu par Carol', { rev: rev9 }));
+  check('plan publie : Carol, qui a le droit, le modifie', r.status === 200, r);
+  r = await carol('DELETE', '/api/plans/' + P9);
+  check('... mais ne peut pas le supprimer (403)', r.status === 403, r);
+  r = await carol('PUT', '/api/plans/' + P9 + '/published', { published: false });
+  check('... ni le depublier (403)', r.status === 403, r);
+  await alice('PUT', '/api/users/' + C + '/rights', { can_create: false, can_edit: false });
+  r = await carol('GET', '/api/plans/' + P9);
+  r = await carol('PUT', '/api/plans/' + P9, plan('Encore', { rev: r.data.updated_at }));
+  check('le droit retire, Carol repasse en lecture seule (403)', r.status === 403, r);
+  await alice('DELETE', '/api/plans/' + P9);
 
   console.log('\n[5] Administration');
   r = await bob('GET', '/api/users');

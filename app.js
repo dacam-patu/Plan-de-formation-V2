@@ -93,6 +93,12 @@ function savePref(){ try{ localStorage.setItem(PREF_KEY, JSON.stringify({current
 
 function canEditPlan(id){ const m=DB&&DB.meta&&DB.meta[id]; return !!(m && m.canEdit); }
 function canEditCurrent(){ return !!(plan && canEditPlan(DB.currentId)); }
+/* Droits donnés par un admin (⋯ → Administration). Sans eux, un professeur consulte
+   les plans et peut en dupliquer un pour travailler sur sa propre copie. */
+function canCreate(){ return !!(me && (me.role==='admin' || me.can_create)); }      // démarrer un plan neuf
+function canEditPublished(){ return !!(me && (me.role==='admin' || me.can_edit)); } // modifier les plans publiés
+function refuseCreate(){ if(canCreate()) return false;
+  toast("Votre compte ne peut pas créer de nouveau plan. Vous pouvez dupliquer un plan (⋯ → Dupliquer) et modifier votre copie."); return true; }
 function isOwnerOrAdmin(id){ const m=DB.meta&&DB.meta[id]; return !!(m && (m.owner===me.id || (me&&me.role==='admin'))); }
 
 async function cloudLoad(){
@@ -112,10 +118,10 @@ async function cloudLoad(){
     p.name=row.name||p.name;
     DB.plans[row.id]=p; DB.order.push(row.id);
     DB.meta[row.id]={owner:row.owner,published:!!row.published,
-                     canEdit:(row.owner===me.id||me.role==='admin'||!!row.shared),
+                     canEdit:(row.owner===me.id||me.role==='admin'||!!row.shared||(canEditPublished()&&!!row.published)),
                      shared:!!row.shared,isNew:false,rev:row.updated_at||null};
   });
-  if(!DB.order.length){   // premier usage : on crée le plan exemple
+  if(!DB.order.length && canCreate()){   // premier usage : on crée le plan exemple
     const seed=normalizePlan(seedData());
     seed.name=nomDuSeed();
     const id=createLocalPlan(seed); await savePlanCloud(id);
@@ -434,6 +440,7 @@ function renderEmptyState(){
   $("#esSeed").onclick=restoreSeed;
 }
 function restoreSeed(){
+  if(refuseCreate()) return;
   const seed=normalizePlan(seedData());
   seed.name=nomDuSeed();
   const id=createLocalPlan(seed); switchPlan(id); persist(); toast("Plan d'origine restauré");
@@ -1219,7 +1226,7 @@ function openAdminPanel(){
       body.appendChild(buildInviteBlock(data));
       const sepC=document.createElement("div"); sepC.style.cssText="height:1px;background:var(--line);margin:16px 0 14px"; body.appendChild(sepC);
       const info=document.createElement("div"); info.className="hint"; info.style.margin="0 0 10px";
-      info.textContent=data.length+" compte(s). Choisissez le rôle de chacun :"; body.appendChild(info);
+      info.textContent=data.length+" compte(s). Choisissez le rôle de chacun. Un professeur consulte les plans et peut en dupliquer un pour modifier sa copie ; cochez ce que vous lui permettez en plus :"; body.appendChild(info);
       const list=document.createElement("div"); list.className="list";
       data.forEach(u=>{
         const row=document.createElement("div"); row.className="trow";
@@ -1236,6 +1243,21 @@ function openAdminPanel(){
           u.role=nr; toast("Rôle mis à jour : "+(u.full_name||u.email));
           if(u.id===me.id){ me.role=nr; updateUserBar(); render(); }
         };
+        /* Droits d'un professeur : deux cases, enregistrées dès qu'on coche */
+        const rights=document.createElement("div"); rights.className="hint"; rights.style.cssText="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px";
+        const mkBox=(key,txt)=>{ const l=document.createElement("label"); l.style.cssText="display:flex;align-items:center;gap:5px;margin:0;font-weight:400;cursor:pointer";
+          const cb=document.createElement("input"); cb.type="checkbox"; cb.checked=!!u[key]; cb.style.cssText="width:15px;height:15px;flex:none;margin:0";
+          cb.onchange=async()=>{ const want={can_create:!!u.can_create, can_edit:!!u.can_edit, [key]:cb.checked};
+            const {data:d,error}=await api("PUT","/users/"+u.id+"/rights",want);
+            if(error){ toast("Échec : "+error.message); cb.checked=!!u[key]; return; }
+            u.can_create=d.can_create; u.can_edit=d.can_edit;
+            toast("Droits mis à jour : "+(u.full_name||u.email)+" (pris en compte à sa prochaine ouverture du site)");
+            if(u.id===me.id){ me.can_create=d.can_create; me.can_edit=d.can_edit; updateUserBar(); } };
+          l.append(cb,document.createTextNode(txt)); return l; };
+        rights.append(mkBox("can_create","Créer un nouveau plan"), mkBox("can_edit","Modifier les plans publiés"));
+        const paintRights=()=>{ rights.style.display = u.role==="admin" ? "none" : "flex"; };   // un admin a tous les droits
+        paintRights(); sel.addEventListener("change",()=>setTimeout(paintRights,600));
+        who.appendChild(rights);
         row.append(who,sel); list.appendChild(row);
       });
       body.appendChild(list);
@@ -2027,6 +2049,7 @@ function openWeekManager(){
 }
 
 function newBlankPlan(){
+  if(refuseCreate()) return;
   const now=new Date();
   let startYear = now.getMonth()>=6 ? now.getFullYear() : now.getFullYear()-1; // rentrée à venir
   openModal("＋ Nouveau plan de formation", (body,foot,close)=>{
@@ -2138,8 +2161,10 @@ function newBlankPlan(){
   });
 }
 function duplicatePlan(){
+  if(!plan) return;
   const p=clone(plan); p.name=plan.name+" (copie)";
-  const id=createLocalPlan(p); switchPlan(id); persist(); toast("Plan dupliqué");
+  const id=createLocalPlan(p); switchPlan(id); persist();
+  toast("Plan dupliqué : cette copie est à vous, passez en mode édition pour la modifier");
 }
 function renamePlan(){ if(!canEditCurrent()){toast("Lecture seule : renommage impossible.");return;} const v=prompt("Nom du plan :",plan.name); if(v){plan.name=v;persist();render();} }
 function deletePlan(){
@@ -2524,6 +2549,7 @@ function wire(){
   });
 }
 function resetSeed(){
+  if(refuseCreate()) return;
   if(!confirm("Recréer le plan « "+nomDuSeed()+" » d'origine ? (Vos autres plans sont conservés.)")) return;
   const seed=normalizePlan(seedData());
   seed.name=nomDuSeed()+" (origine)";
@@ -2671,6 +2697,7 @@ function updateUserBar(){
   $("#userEmail").textContent=me.name||me.email;
   const b=$("#userRole"); b.textContent = me.role==="admin" ? "Admin" : "Professeur";
   b.className="badge-role"+(me.role==="admin"?" admin":"");
+  const bn=$("#btnNew"); if(bn) bn.style.display = canCreate() ? "" : "none";   // « Nouveau plan » : droit donné par un admin
 }
 
 /* =========================================================================

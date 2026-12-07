@@ -55,7 +55,8 @@ function load(db) {
   vm.runInContext(appjs, S, { filename: 'app.js' });
   // `me` est un `let` de portée lexicale globale : on l'affecte depuis le
   // même contexte, pas via une propriété du sandbox.
-  vm.runInContext("me = {id:'u1', role:'prof', email:'p@x', name:'P'};", S);
+  // can_create : le droit de créer un plan (sans lui, pas de plan exemple au premier usage).
+  vm.runInContext("me = {id:'u1', role:'prof', can_create:true, email:'p@x', name:'P'};", S);
   return S;
 }
 const ev = (S, code) => vm.runInContext(code, S);

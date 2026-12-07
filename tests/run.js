@@ -4,7 +4,7 @@
    L'API elle-même a ses propres vérifications :  cd server && npm test */
 const { execFileSync } = require('child_process');
 const path = require('path');
-const files = ['test-enregistrement.js', 'test-semaines.js', 'test-vacances.js', 'test-dates.js', 'test-deplacement.js', 'test-profs.js'];
+const files = ['test-enregistrement.js', 'test-semaines.js', 'test-vacances.js', 'test-dates.js', 'test-deplacement.js', 'test-profs.js', 'test-droits.js'];
 let ko = 0;
 for (const f of files) {
   console.log('\n=== ' + f + ' ===');

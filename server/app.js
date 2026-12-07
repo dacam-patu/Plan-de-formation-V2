@@ -112,7 +112,7 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     const token = readCookie(req);
     if (!token) return null;
     const rows = await q(
-      `select u.id, u.email, u.full_name, u.role
+      `select u.id, u.email, u.full_name, u.role, u.can_create, u.can_edit
          from sessions s join users u on u.id = s.user_id
         where s.token_hash = $1 and s.expires_at > now()`, [sha256(token)]);
     return rows[0] || null;
@@ -128,7 +128,9 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     const r = rows[0];
     if (!r) return null;
     const owner = r.owner === me.id || me.role === 'admin';
-    const edit = owner || r.shared;
+    /* Modifier : le propriétaire, un admin, un co-éditeur désigné, ou un professeur
+       à qui un admin a donné le droit de modifier les plans publiés. */
+    const edit = owner || r.shared || (me.can_edit === true && r.published);
     return { owner, edit, view: edit || r.published };
   }
   /* Un plan qu'on n'a pas le droit de voir est indiscernable d'un plan inexistant. */
@@ -163,7 +165,7 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
         rows = await q(
           `insert into users (id, email, password_hash, full_name, role)
            select $1, $2, $3, $4, case when exists(select 1 from users) then 'prof' else 'admin' end
-           returning id, email, full_name, role`, [id, email, hash, fullName]);
+           returning id, email, full_name, role, can_create, can_edit`, [id, email, hash, fullName]);
       } catch (e) {
         if (e.code === '23505') throw new HttpError(409, 'Un compte existe déjà avec cet e-mail — connectez-vous.');
         throw e;
@@ -177,13 +179,13 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
       const password = String(body.password || '');
       const key = clientIp(req) + '|' + email;
       if (tooManyFailures(key)) throw new HttpError(429, 'Trop de tentatives. Réessayez dans un quart d\'heure.');
-      const rows = await q(`select id, email, full_name, role, password_hash from users where email = $1`, [email]);
+      const rows = await q(`select id, email, full_name, role, can_create, can_edit, password_hash from users where email = $1`, [email]);
       const u = rows[0];
       const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY_HASH);
       if (!u || !ok) { noteFailure(key); throw new HttpError(401, 'E-mail ou mot de passe incorrect.'); }
       failures.delete(key);
       await openSession(req, res, u.id);
-      return { user: { id: u.id, email: u.email, full_name: u.full_name, role: u.role } };
+      return { user: { id: u.id, email: u.email, full_name: u.full_name, role: u.role, can_create: u.can_create, can_edit: u.can_edit } };
     }],
 
     ['POST', /^\/auth\/logout$/, 'public', async ({ req, res }) => {
@@ -239,7 +241,7 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
         `delete from password_resets where token_hash = $1 and expires_at > now() returning user_id`, [sha256(token)]);
       if (!used[0]) throw new HttpError(400, 'Ce lien n\'est plus valable. Refaites une demande « Mot de passe oublié ».');
       const id = used[0].user_id;
-      const rows = await q(`update users set password_hash = $2 where id = $1 returning id, email, full_name, role`, [id, hash]);
+      const rows = await q(`update users set password_hash = $2 where id = $1 returning id, email, full_name, role, can_create, can_edit`, [id, hash]);
       await q(`delete from password_resets where user_id = $1`, [id]);
       await q(`delete from sessions where user_id = $1`, [id]);          // ferme les sessions ouvertes ailleurs
       await openSession(req, res, id);
@@ -250,7 +252,7 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     ['GET', /^\/me$/, 'public', async ({ me }) => ({ user: me })],
 
     ['GET', /^\/users$/, 'user', async () =>
-      q(`select id, email, full_name, role from users order by created_at, email`)],
+      q(`select id, email, full_name, role, can_create, can_edit from users order by created_at, email`)],
 
     ['PUT', /^\/users\/([^/]+)\/role$/, 'admin', async ({ params, body }) => {
       const id = params[0], role = body.role;
@@ -267,6 +269,21 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
         throw new HttpError(409, 'Impossible : ce compte est le dernier administrateur.');
       }
       return { ok: true };
+    }],
+
+    /* Droits d'un professeur, donnés par un admin. can_edit : modifier les plans publiés
+       (vérifié ici). can_create : démarrer un plan neuf ; l'appli s'en sert pour proposer
+       ou non « Nouveau plan », mais le serveur accepte toute création, car dupliquer un
+       plan pour travailler sur sa copie est permis à tous. */
+    ['PUT', /^\/users\/([^/]+)\/rights$/, 'admin', async ({ params, body }) => {
+      const id = params[0];
+      if (!UUID.test(id)) throw new HttpError(400, 'Identifiant de compte invalide.');
+      if (typeof body.can_create !== 'boolean' || typeof body.can_edit !== 'boolean') throw new HttpError(400, 'Droits invalides.');
+      const rows = await q(
+        `update users set can_create = $2, can_edit = $3 where id = $1
+         returning id, can_create, can_edit`, [id, body.can_create, body.can_edit]);
+      if (!rows[0]) throw new HttpError(404, 'Compte introuvable.');
+      return rows[0];
     }],
 
     /* ---- plans ---- */

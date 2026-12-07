@@ -17,6 +17,12 @@ create table if not exists users (
 );
 
 -- Sessions de connexion. On ne stocke que l'empreinte du jeton, jamais le jeton.
+/* Droits accordés à un professeur par un administrateur (un admin les a tous) :
+   can_create = démarrer un plan neuf (dupliquer un plan reste permis à tous) ;
+   can_edit = modifier les plans publiés. */
+alter table users add column if not exists can_create boolean not null default false;
+alter table users add column if not exists can_edit   boolean not null default false;
+
 create table if not exists sessions (
   token_hash text primary key,
   user_id    uuid not null references users(id) on delete cascade,

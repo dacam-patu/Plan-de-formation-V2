@@ -31,18 +31,20 @@ Depuis ce dossier, sur le poste de travail (Git Bash) :
 
 Le script envoie les fichiers sur le VPS puis relance l'application. **La base n'est pas touchée.**
 
-## Adresse : https://plan2.mypatuelec.cloud
+## Adresses : https://plan.mypatuelec.cloud et https://plan2.mypatuelec.cloud
+
+Les deux adresses mènent à la même application et à la même base. On se connecte séparément sur
+chacune (la session est propre à l'adresse) : mieux vaut en donner **une seule** aux collègues.
 
 Traefik lit ses routes dans `/etc/dokploy/traefik/dynamic/`. Celle de l'application est
-`/etc/dokploy/traefik/dynamic/plan-formation.yml` : elle envoie `plan2.mypatuelec.cloud`
-vers `http://plan-formation-app:3000`.
+`/etc/dokploy/traefik/dynamic/plan-formation.yml` : elle envoie ces deux domaines vers
+`http://plan-formation-app:3000`.
 
-L'ancienne version (Supabase), qui était une application Dokploy nommée `plan-de-formation-2v`, a été
-supprimée le 7 décembre 2026 après la reprise des données. Son code reste dans l'historique Git
-(commit `69a3147`). Les lignes `priority: 1000` du fichier datent de la période où les deux versions
-coexistaient ; elles sont devenues inutiles mais ne gênent pas.
+Les deux anciennes versions, qui étaient des applications Dokploy, ont été supprimées le 7 décembre 2026 :
+la V1 (plans gardés dans le navigateur, dépôt GitHub `plan-de-formation`) et la V2 Supabase
+(commit `69a3147` de ce dépôt).
 
-- **Changer d'adresse** : remplacer le domaine aux deux endroits du fichier. Le nouveau domaine doit
+- **Ajouter ou changer une adresse** : modifier les deux lignes `rule:` du fichier. Le domaine doit
   d'abord pointer sur le VPS (enregistrement DNS de type **A** vers `72.62.250.136`) ; Traefik demande
   le certificat HTTPS tout seul à la première visite.
 

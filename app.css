@@ -213,7 +213,7 @@ kbd{background:#f1f5f9;border:1px solid var(--line);border-bottom-width:2px;bord
 .ph-sub{ font-size:12px; color:#64748b; margin-top:3px }
 @media print{
   @page{ size:A3 landscape; margin:6mm; }
-  .topbar,.subbar,.drawer,.overlay,.toast,.menu,.modal,#authScreen,.rowlab .rowmenu,.colgrip,.rowgrip,.rsz{display:none!important}
+  .topbar,.subbar,.ro-notice,.drawer,.overlay,.toast,.menu,.modal,#authScreen,.rowlab .rowmenu,.colgrip,.rowgrip,.rsz{display:none!important}
   html,body{overflow:visible!important;height:auto!important;background:#fff!important}
   #app{height:auto!important;display:block!important}
   .scroll{overflow:hidden!important;height:auto!important}
@@ -270,6 +270,9 @@ kbd{background:#f1f5f9;border:1px solid var(--line);border-bottom-width:2px;bord
 .userbar .who b{font-size:12px}
 .badge-role{font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;background:var(--brand-soft);color:var(--brand-d);text-transform:uppercase;letter-spacing:.03em}
 .badge-role.admin{background:#fef3c7;color:#b45309}
+.ro-notice{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:9px 16px;font-size:13px;color:#7c2d12;
+  background:#fff7ed;border-bottom:1px solid #fed7aa}
+.ro-notice span{flex:1;min-width:260px}
 .ro-badge{font-size:11px;font-weight:700;color:#b45309;background:#fff7ed;border:1px solid #fed7aa;padding:3px 9px;border-radius:99px}
 .pub-badge{font-size:11px;font-weight:700;color:#166534;background:#dcfce7;border:1px solid #bbf7d0;padding:3px 9px;border-radius:99px}
 .shared-badge{font-size:11px;font-weight:700;color:#3730a3;background:#eef2ff;border:1px solid #c7d2fe;padding:3px 9px;border-radius:99px}

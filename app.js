@@ -402,6 +402,7 @@ function applyPermissions(){
   if(ro){ editMode=false; if(tog){tog.checked=false; tog.disabled=true;} }
   else if(tog){ tog.disabled=false; }
   const roB=$("#roBadge"); if(roB) roB.style.display = ro ? "" : "none";
+  const roN=$("#roNotice"); if(roN) roN.style.display = ro ? "" : "none";     // explique quoi faire : dupliquer
   const pubB=$("#pubBadge"); if(pubB) pubB.style.display = (m && m.published) ? "" : "none";
   const shB=$("#sharedBadge"); if(shB) shB.style.display = (m && m.shared) ? "" : "none";
   setSaveState(saveStateNow());   // réévalue aussi l'état « lecture seule »
@@ -2499,6 +2500,7 @@ function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("sh
 function wire(){
   $("#planSel").onchange=e=>switchPlan(e.target.value);
   $("#btnNew").onclick=newBlankPlan;
+  $("#roDup").onclick=duplicatePlan;
   $("#btnPlanMenu").onclick=e=>{e.stopPropagation();
     const owner=plan&&isOwnerOrAdmin(DB.currentId);
     const items=[{label:"PLAN ACTUEL",header:true},{label:"✏️ Renommer",fn:renamePlan},{label:"⧉ Dupliquer",fn:duplicatePlan}];

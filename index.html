@@ -7,7 +7,7 @@
 <!-- « ?v=3 » : nouvelle adresse pour ces fichiers, afin qu aucun navigateur ne réutilise ceux de
      l ancienne version (Supabase) restés dans son cache. Inutile d y toucher aux mises à jour suivantes :
      le serveur demande désormais au navigateur de revérifier à chaque visite. -->
-<link rel="stylesheet" href="app.css?v=3">
+<link rel="stylesheet" href="app.css?v=4">
 </head>
 <body>
 
@@ -96,6 +96,12 @@
   </div>
 
   <!-- GRID -->
+  <!-- Avis affiché sur un plan qu'on ne peut pas modifier -->
+  <div class="ro-notice" id="roNotice" style="display:none" role="status">
+    <span>🔒 <b>Ce plan de formation est en lecture seule : vous ne pouvez pas le modifier.</b>
+      Pour créer votre propre plan de formation, dupliquez-le, puis passez en « Mode édition » sur votre copie.</span>
+    <button class="primary" id="roDup">⧉ Dupliquer ce plan</button>
+  </div>
   <div class="scroll" id="scroll">
     <div id="printHead"></div>
     <div class="grid" id="grid"></div>
@@ -159,7 +165,7 @@
 <div id="printArea"></div>
 
 <!-- Données + application (fichiers séparés) -->
-<script src="seed.js?v=3" charset="UTF-8"></script>
-<script src="app.js?v=3" charset="UTF-8"></script>
+<script src="seed.js?v=4" charset="UTF-8"></script>
+<script src="app.js?v=4" charset="UTF-8"></script>
 </body>
 </html>

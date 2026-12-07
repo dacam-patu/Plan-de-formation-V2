@@ -53,5 +53,21 @@ check('doublons retires, casse indifferente, point final ecarte', emails('A@ex.f
 check('texte sans adresse', emails('Nom;Prenom\nDUPONT;Jean'), []);
 if (fs.existsSync(f)) check('le fichier fourni contient 7 adresses', emails(fs.readFileSync(f, 'utf8')).length, 7);
 
+console.log('\n[E] L adresse e-mail est gardee avec le professeur');
+const run = code => JSON.parse(vm.runInContext('JSON.stringify(' + code + ')', S));
+check('nom et adresse lus ensemble',
+  run('parseTeachers("ATTIAVE;JOSEPH;Joseph.Attiave@ac-reunion.fr\\nM. Dupont")'),
+  [{ name: 'ATTIAVE Joseph', email: 'joseph.attiave@ac-reunion.fr' }, { name: 'M. Dupont', email: '' }]);
+vm.runInContext("me={id:'u1',role:'admin'}; DB={order:['p'],plans:{},meta:{p:{canEdit:true}},currentId:'p',library:[]}; plan=normalizePlan({years:[],teachers:[{name:'ATTIAVE Joseph'},{name:'VIDOT Laurent',email:'ancien@ac-reunion.fr'}]}); DB.plans.p=plan;", S);
+check('reimport : aucune personne en double, adresse manquante completee',
+  run('addTeachersFromText("ATTIAVE;JOSEPH;joseph.attiave@ac-reunion.fr\\nVIDOT;LAURENT;nouveau@ac-reunion.fr\\nBOYER;WILLY;willy.boyer@ac-reunion.fr")'),
+  { added: 1, updated: 1 });
+check('liste finale : 3 professeurs, une adresse deja saisie n est pas ecrasee',
+  run('plan.teachers.map(t=>t.name+" | "+(t.email||""))'),
+  ['ATTIAVE Joseph | joseph.attiave@ac-reunion.fr', 'VIDOT Laurent | ancien@ac-reunion.fr', 'BOYER Willy | willy.boyer@ac-reunion.fr']);
+check('l adresse survit a un enregistrement / rechargement du plan',
+  run('normalizePlan(JSON.parse(JSON.stringify(plan))).teachers.map(t=>t.email)'),
+  ['joseph.attiave@ac-reunion.fr', 'ancien@ac-reunion.fr', 'willy.boyer@ac-reunion.fr']);
+
 console.log('\n' + (failures ? failures + ' verification(s) en echec' : 'Toutes les verifications passent'));
 process.exit(failures ? 1 : 0);

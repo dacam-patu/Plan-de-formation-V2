@@ -92,8 +92,9 @@ Elle est réglée sur la même boîte Hostinger que l'application `inventaire-me
 
 ## Inviter des collègues
 
-**⋯ → Administration → Inviter des collègues** : coller des adresses (ou importer un fichier `.csv`, les
-e-mails y sont repérés tout seuls), relire l'objet et le message, puis envoyer. Les e-mails partent de la
+**⋯ → Administration → Inviter des collègues** : cocher les professeurs du plan ouvert (leur adresse vient de
+la fenêtre **Professeurs**, où elle se saisit sous le nom ou s'importe avec le fichier `NOM;Prénom;e-mail`),
+ajouter au besoin d'autres adresses, relire l'objet et le message, puis envoyer. Les e-mails partent de la
 boîte de la messagerie ; les réponses des collègues arrivent à l'adresse du compte admin qui a envoyé.
 Les adresses qui ont déjà un compte ne sont pas relancées, et 50 adresses au plus partent par envoi.
 

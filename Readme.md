@@ -91,7 +91,8 @@ Plan de formation V2/
 
 ### Professeurs
 - **Importer une liste** de professeurs (coller une liste ou fichier `.txt` / `.csv`), chacun avec sa couleur.
-  Une ligne = une personne : un fichier de tableur `NOM;Prénom;e-mail` donne « NOM Prénom » (l'e-mail est ignoré).
+  Une ligne = une personne : un fichier de tableur `NOM;Prénom;e-mail` donne « NOM Prénom », et son adresse e-mail
+  est gardée (modifiable sous le nom) pour pouvoir l'inviter. Réimporter le même fichier ne crée pas de doublon.
   Un bouton permet de vider la liste pour recommencer un import.
 - **Affecter** un ou plusieurs professeurs à chaque activité **ou** bande (co-enseignement possible).
 - **Pastilles d'initiales** affichées sur les cases.
@@ -106,8 +107,8 @@ Plan de formation V2/
   - **Co-éditeurs** : les personnes autorisées peuvent **modifier** le plan.
 - Un plan qu'un collègue vous a ouvert affiche le badge **👥 Partagé avec vous**.
 - **Panneau admin** (⋯ → *Administration*) : liste des comptes, changement de rôle, logo de l'établissement, messagerie.
-- **Inviter des collègues** (panneau admin) : coller des adresses ou importer un fichier `.csv`, relire le message,
-  puis l'envoyer. Les adresses déjà inscrites ne sont pas relancées ; les réponses reviennent à l'admin.
+- **Inviter des collègues** (panneau admin) : cocher les professeurs du plan ouvert (ou ajouter d'autres adresses),
+  relire le message, puis l'envoyer. Les adresses déjà inscrites ne sont pas relancées ; les réponses reviennent à l'admin.
 - Sur une base neuve, **le premier compte créé est administrateur**.
 - Les droits sont appliqués **par le serveur** (`server/app.js`) : ils ne peuvent pas être contournés depuis le navigateur.
 

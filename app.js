@@ -937,31 +937,39 @@ function renderTeacherFilter(){
    dont les colonnes sont séparées par ; , ou tabulation (« NOM;PRÉNOM;e-mail ») :
    les colonnes forment alors un seul nom, « NOM Prénom ». Les adresses e-mail
    et la ligne de titres (Nom;Prénom;…) sont ignorées. */
-function parseTeacherLines(txt){
+function parseTeachers(txt){
   const titre=/^(noms?|pr[ée]noms?|e-?mails?|mails?|courriels?|adresses?|professeurs?|enseignants?)$/i;
   const prenom=w=>(w===w.toUpperCase() && w!==w.toLowerCase())     // « WILLY GERARD » → « Willy Gerard »
     ? w.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu,(m,a,b)=>a+b.toUpperCase()) : w;
   const out=[];
   String(txt||"").replace(/^﻿/,"").split(/\r?\n/).forEach(line=>{
-    const cols=line.split(/[;,\t]/).map(c=>c.trim().replace(/^"(.*)"$/,"$1").trim()).filter(c=>c && !c.includes("@"));
+    const all=line.split(/[;,\t]/).map(c=>c.trim().replace(/^"(.*)"$/,"$1").trim()).filter(Boolean);
+    const cols=all.filter(c=>!c.includes("@"));
     if(!cols.length || cols.every(c=>titre.test(c))) return;
     const name=[cols[0], ...cols.slice(1).map(prenom)].join(" ").replace(/\s+/g," ");
-    if(!out.some(n=>n.toLowerCase()===name.toLowerCase())) out.push(name);
+    const email=(extractEmails(all.filter(c=>c.includes("@")).join(" "))[0])||"";   // gardée pour l'invitation
+    if(!out.some(p=>p.name.toLowerCase()===name.toLowerCase())) out.push({name,email});
   });
   return out;
 }
+function parseTeacherLines(txt){ return parseTeachers(txt).map(p=>p.name); }
+/* Ajoute les professeurs absents de la liste. Pour ceux qui y sont déjà (même
+   nom), complète seulement l'adresse e-mail manquante : réimporter le même
+   fichier ne crée donc pas de doublon. Rend {added, updated}. */
 function addTeachersFromText(txt){
-  const names=parseTeacherLines(txt);
-  let added=0;
-  names.forEach(n=>{
-    if(!plan.teachers.some(t=>t.name.toLowerCase()===n.toLowerCase())){
-      plan.teachers.push({id:uid(),name:n,color:TEACHER_COLORS[plan.teachers.length%TEACHER_COLORS.length]});
-      added++;
-    }
+  let added=0, updated=0;
+  parseTeachers(txt).forEach(p=>{
+    const known=plan.teachers.find(t=>t.name.toLowerCase()===p.name.toLowerCase());
+    if(known){ if(p.email && !known.email){ known.email=p.email; updated++; } }
+    else { plan.teachers.push({id:uid(),name:p.name,email:p.email,color:TEACHER_COLORS[plan.teachers.length%TEACHER_COLORS.length]}); added++; }
   });
-  if(added) persistDebounced();
+  if(added||updated) persistDebounced();
   renderTeacherFilter();
-  return added;
+  return {added,updated};
+}
+function importSummary(r){
+  if(!r.added && !r.updated) return "Rien de nouveau dans cette liste";
+  return [r.added?r.added+" professeur(s) ajouté(s)":"", r.updated?r.updated+" adresse(s) e-mail complétée(s)":""].filter(Boolean).join(", ");
 }
 function removeTeacher(id){
   plan.teachers=plan.teachers.filter(t=>t.id!==id);
@@ -987,8 +995,7 @@ function pickTextFile(use){
   inp.click();
 }
 function importTeachersFile(done){
-  pickTextFile(txt=>{ const n=addTeachersFromText(txt);
-    toast(n ? n+" professeur(s) importé(s)" : "Aucun nouveau professeur dans ce fichier"); done&&done(); });
+  pickTextFile(txt=>{ toast(importSummary(addTeachersFromText(txt))); done&&done(); });
 }
 /* Relève les adresses e-mail d'un texte quelconque (lignes, « NOM;Prénom;e-mail »,
    « Nom <adresse> »…), en minuscules et sans doublon. */
@@ -1007,7 +1014,7 @@ function openTeacherManager(){
           <button class="primary" id="tmAdd">＋ Ajouter à la liste</button>
           <button id="tmFile">⬆ Importer un fichier .txt / .csv</button>
         </div>
-        <div class="hint" style="margin-top:6px">Fichier de tableur accepté : une ligne <b>NOM;Prénom;e-mail</b> donne une seule personne (l'e-mail est ignoré).</div>`;
+        <div class="hint" style="margin-top:6px">Fichier de tableur accepté : une ligne <b>NOM;Prénom;e-mail</b> donne une seule personne ; son adresse est gardée pour pouvoir l'inviter.</div>`;
       body.appendChild(imp);
       const lab=document.createElement("div"); lab.className="hint"; lab.style.margin="16px 0 8px";
       lab.textContent = plan.teachers.length ? (plan.teachers.length+" professeur(s) — modifiez le nom ou la couleur, ou supprimez :") : "Aucun professeur pour le moment.";
@@ -1017,12 +1024,20 @@ function openTeacherManager(){
         const row=document.createElement("div"); row.className="trow";
         const col=document.createElement("input"); col.type="color"; col.value=t.color;
         const name=document.createElement("input"); name.type="text"; name.value=t.name;
+        /* adresse e-mail : sert uniquement à l'invitation (⋯ → Administration) */
+        const mail=document.createElement("input"); mail.type="email"; mail.value=t.email||""; mail.placeholder="adresse e-mail (pour l'inviter)";
+        mail.style.cssText="width:100%;margin-top:4px;font-size:12px;padding:5px 8px";
+        const who=document.createElement("div"); who.style.cssText="flex:1;min-width:0;display:flex;flex-direction:column";
+        who.append(name,mail);
         const pill=document.createElement("span"); pill.className="tpill"; pill.style.background=t.color; pill.textContent=teacherInitials(t.name);
         const del=document.createElement("button"); del.className="danger icon"; del.textContent="🗑"; del.title="Supprimer";
         col.oninput=()=>{ t.color=col.value; pill.style.background=t.color; persistDebounced(); };
         name.onchange=()=>{ t.name=name.value.trim(); pill.textContent=teacherInitials(t.name); persistDebounced(); };
+        mail.onchange=()=>{ const v=extractEmails(mail.value)[0]||"";
+          if(mail.value.trim() && !v){ toast("Adresse e-mail incomplète"); return; }
+          t.email=v; mail.value=v; persistDebounced(); };
         del.onclick=()=>{ if(confirm(`Supprimer « ${t.name} » ? Il sera retiré de tous les créneaux.`)){ removeTeacher(t.id); draw(); } };
-        row.append(col,name,pill,del); list.appendChild(row);
+        row.append(col,who,pill,del); list.appendChild(row);
       });
       body.appendChild(list);
       if(plan.teachers.length){     // repartir de zéro après un import raté, sans supprimer un par un
@@ -1034,7 +1049,7 @@ function openTeacherManager(){
         };
         body.appendChild(wipe);
       }
-      body.querySelector("#tmAdd").onclick=()=>{ const n=addTeachersFromText(body.querySelector("#tmPaste").value); toast(n?`${n} ajouté(s)`:"Aucun nouveau nom"); draw(); };
+      body.querySelector("#tmAdd").onclick=()=>{ toast(importSummary(addTeachersFromText(body.querySelector("#tmPaste").value))); draw(); };
       body.querySelector("#tmFile").onclick=()=>importTeachersFile(draw);
     };
     draw();
@@ -1200,7 +1215,7 @@ function openAdminPanel(){
       const sepA=document.createElement("div"); sepA.style.cssText="height:1px;background:var(--line);margin:0 0 14px"; body.appendChild(sepA);
       body.appendChild(buildMailSettings());
       const sepB=document.createElement("div"); sepB.style.cssText="height:1px;background:var(--line);margin:16px 0 14px"; body.appendChild(sepB);
-      body.appendChild(buildInviteBlock());
+      body.appendChild(buildInviteBlock(data));
       const sepC=document.createElement("div"); sepC.style.cssText="height:1px;background:var(--line);margin:16px 0 14px"; body.appendChild(sepC);
       const info=document.createElement("div"); info.className="hint"; info.style.margin="0 0 10px";
       info.textContent=data.length+" compte(s). Choisissez le rôle de chacun :"; body.appendChild(info);
@@ -1283,18 +1298,61 @@ function buildMailSettings(){
 }
 
 /* ---- Inviter des collègues : envoie l'adresse du site à une liste d'e-mails (admin) ----
-   L'admin relit et corrige le message avant l'envoi ; rien ne part sans confirmation.
+   L'admin coche les professeurs du plan ouvert (leur adresse vient de la liste des
+   professeurs), relit le message, et confirme ; rien ne part sans confirmation.
    Le serveur laisse de côté les adresses qui ont déjà un compte et rend un compte rendu. */
-function buildInviteBlock(){
+function buildInviteBlock(accounts){
+  const inscrits=new Set((accounts||[]).map(u=>(u.email||"").toLowerCase()));
   const box=document.createElement("div"); box.className="field";
   box.innerHTML='<label>Inviter des collègues</label>';
   const hint=document.createElement("div"); hint.className="hint"; hint.style.marginBottom="8px";
-  hint.textContent="Envoie l'adresse du site par e-mail. Collez des adresses, ou importez un fichier (les e-mails y sont repérés tout seuls).";
-  const list=document.createElement("textarea"); list.rows=4; list.placeholder="prenom.nom@ac-reunion.fr\nautre.collegue@ac-reunion.fr";
+  hint.textContent="Envoie l'adresse du site par e-mail. Cochez les professeurs à inviter"+(plan?" (ceux du plan « "+plan.name+" »)":"")+".";
+  box.appendChild(hint);
+
+  /* ---- 1. les professeurs du plan ouvert, à cocher ---- */
+  const profs=(plan&&plan.teachers)||[];
+  const rows=[];                       // {email, box, status}
+  const picker=document.createElement("div"); picker.className="list"; picker.style.marginBottom="8px";
+  profs.forEach(t=>{
+    const email=(t.email||"").toLowerCase();
+    const lab=document.createElement("label"); lab.className="trow";
+    lab.style.cssText="display:flex;margin:0;font-weight:400;cursor:"+(email?"pointer":"default");   // .field label est en bloc par défaut
+    const cb=document.createElement("input"); cb.type="checkbox"; cb.style.cssText="width:16px;height:16px;flex:none;margin:0";
+    const who=document.createElement("div"); who.style.cssText="flex:1;min-width:0";
+    const status=document.createElement("span"); status.className="hint"; status.style.cssText="word-break:break-all";
+    who.innerHTML="<b>"+esc(t.name)+"</b><br>"; who.appendChild(status);
+    if(!email){ cb.disabled=true; status.textContent="pas d'adresse e-mail"; lab.style.opacity=".6"; }
+    else if(inscrits.has(email)){ cb.disabled=true; status.textContent=email+" — déjà inscrit ✓"; lab.style.opacity=".6"; }
+    else { cb.checked=true; status.textContent=email; rows.push({email, box:cb, status}); }
+    cb.onchange=()=>paint();
+    lab.append(cb,who); picker.appendChild(lab);
+  });
+  if(profs.length){
+    const tools=document.createElement("div"); tools.className="hint"; tools.style.cssText="display:flex;gap:12px;margin-bottom:6px";
+    const mkLink=(txt,val)=>{ const a=document.createElement("a"); a.href="#"; a.textContent=txt; a.style.color="var(--brand)";
+      a.onclick=e=>{ e.preventDefault(); rows.forEach(r=>{ if(!r.box.disabled) r.box.checked=val; }); paint(); }; return a; };
+    tools.append(mkLink("Tout cocher",true), mkLink("Tout décocher",false));
+    box.append(tools,picker);
+    if(profs.some(t=>!t.email)){
+      const h=document.createElement("div"); h.className="hint"; h.style.marginBottom="8px";
+      h.textContent="Pour renseigner les adresses manquantes : bouton « Professeurs », puis saisissez l'adresse sous le nom, "+
+        "ou réimportez votre fichier NOM;Prénom;e-mail (les adresses se rattachent aux professeurs déjà présents, sans doublon).";
+      box.appendChild(h);
+    }
+  } else {
+    const h=document.createElement("div"); h.className="hint"; h.style.marginBottom="8px";
+    h.textContent="Ce plan n'a pas encore de professeurs (bouton « Professeurs » pour en importer). Vous pouvez tout de même inviter des adresses ci-dessous.";
+    box.appendChild(h);
+  }
+
+  /* ---- 2. d'autres adresses, saisies ou tirées d'un fichier ---- */
+  const other=document.createElement("div"); other.className="hint"; other.style.margin="4px 0"; other.textContent="Autres adresses (facultatif) :";
+  const list=document.createElement("textarea"); list.rows=2; list.placeholder="prenom.nom@ac-reunion.fr"; list.style.cssText="min-height:0;height:58px";
   const row1=document.createElement("div"); row1.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
   const bFile=document.createElement("button"); bFile.textContent="⬆ Adresses depuis un fichier .csv";
-  const count=document.createElement("span"); count.className="hint";
-  row1.append(bFile,count);
+  row1.append(bFile);
+
+  /* ---- 3. le message, à relire ---- */
   const subject=document.createElement("input"); subject.type="text"; subject.maxLength=150; subject.value="Plan de formation — accès au site";
   subject.style.marginBottom="8px";
   const message=document.createElement("textarea"); message.rows=9; message.maxLength=5000;
@@ -1304,34 +1362,38 @@ function buildInviteBlock(){
     "Cordialement,\n"+((me&&me.name)||"");
   const bSend=document.createElement("button"); bSend.className="primary"; bSend.style.marginTop="8px";
   const report=document.createElement("div"); report.className="hint"; report.style.cssText="margin-top:8px;white-space:pre-wrap";
-  box.append(hint,list,row1,subject,message,bSend,report);
+  box.append(other,list,row1,subject,message,bSend,report);
 
-  const paint=()=>{ const n=extractEmails(list.value).length;
-    count.textContent = n ? n+" adresse(s) reconnue(s)" : "";
-    bSend.textContent = n ? "✉️ Envoyer l'invitation à "+n+" adresse(s)" : "✉️ Envoyer l'invitation";
+  const chosen=()=>[...new Set([...rows.filter(r=>r.box.checked&&!r.box.disabled).map(r=>r.email), ...extractEmails(list.value)])];
+  const paint=()=>{ const n=chosen().length;
+    bSend.textContent = n ? "✉️ Envoyer l'invitation à "+n+" personne(s)" : "✉️ Envoyer l'invitation (cochez au moins une personne)";
     bSend.disabled = !n; };
   list.oninput=paint; paint();
   bFile.onclick=()=>pickTextFile(txt=>{
-    const all=[...new Set([...extractEmails(list.value), ...extractEmails(txt)])];
+    const deja=new Set(rows.map(r=>r.email));
+    const all=[...new Set([...extractEmails(list.value), ...extractEmails(txt)])].filter(e=>!deja.has(e));   // déjà dans les cases à cocher
     list.value=all.join("\n"); paint();
-    toast(all.length ? all.length+" adresse(s) dans la liste" : "Aucune adresse e-mail trouvée dans ce fichier");
+    toast(all.length ? all.length+" autre(s) adresse(s) ajoutée(s)" : "Aucune adresse nouvelle dans ce fichier");
   });
   bSend.onclick=async()=>{
-    const emails=extractEmails(list.value);
+    const emails=chosen();
     if(!emails.length) return;
     if(!subject.value.trim() || !message.value.trim()){ toast("L'objet et le message ne peuvent pas être vides."); return; }
-    if(!confirm("Envoyer ce message à "+emails.length+" adresse(s) ?\n\n"+emails.join("\n")+"\n\nUn e-mail envoyé ne peut pas être rattrapé.")) return;
-    bSend.disabled=true; bSend.textContent="Envoi en cours…"; report.textContent="";
+    if(!confirm("Envoyer ce message à "+emails.length+" personne(s) ?\n\n"+emails.join("\n")+"\n\nUn e-mail envoyé ne peut pas être rattrapé.")) return;
+    bSend.disabled=true; bSend.textContent="Envoi en cours… (quelques secondes par adresse)"; report.textContent="";
     const {data,error}=await api("POST","/invitations",{emails, subject:subject.value.trim(), message:message.value.trim()});
     if(error){ report.textContent="❌ "+error.message; paint(); return; }
     const lines=[];
-    if(data.sent.length)    lines.push("✅ Envoyé à "+data.sent.length+" adresse(s) :\n   "+data.sent.join("\n   "));
+    if(data.sent.length)    lines.push("✅ Envoyé à "+data.sent.length+" personne(s) :\n   "+data.sent.join("\n   "));
     if(data.skipped.length) lines.push("⏭️ Déjà inscrit(s), non relancé(s) :\n   "+data.skipped.join("\n   "));
     if(data.failed.length)  lines.push("❌ Échec :\n   "+data.failed.map(f=>f.email+" — "+f.error).join("\n   "));
     report.textContent=lines.join("\n");
-    /* On ne garde dans la liste que les adresses en échec, pour pouvoir corriger et renvoyer sans doublon. */
-    list.value=data.failed.map(f=>f.email).join("\n"); paint();
-    toast(data.sent.length ? "Invitation envoyée à "+data.sent.length+" adresse(s) ✓" : "Aucun e-mail n'est parti");
+    /* Les invitations parties sont décochées et marquées ; ne restent cochées ou listées que les adresses en échec. */
+    const done=new Set([...data.sent, ...data.skipped]);
+    rows.forEach(r=>{ if(done.has(r.email)){ r.box.checked=false; r.box.disabled=true;
+      r.status.textContent=r.email+(data.sent.includes(r.email)?" — invitation envoyée ✉️":" — déjà inscrit ✓"); } });
+    list.value=extractEmails(list.value).filter(e=>!done.has(e)).join("\n"); paint();
+    toast(data.sent.length ? "Invitation envoyée à "+data.sent.length+" personne(s) ✓" : "Aucun e-mail n'est parti");
   };
   return box;
 }

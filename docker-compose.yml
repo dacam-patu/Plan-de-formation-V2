@@ -1,0 +1,47 @@
+# Plan de formation sur le VPS : la base PostgreSQL + l'application.
+# Le VPS a déjà Traefik (installé par Dokploy) qui s'occupe du HTTPS : l'appli
+# se branche sur son réseau « dokploy-network » et ne publie aucun port.
+#   docker compose up -d --build
+# Voir DEPLOIEMENT-VPS.md pour le pas-à-pas complet.
+name: plan-formation
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: plan-formation-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: plandeformation
+      POSTGRES_USER: plandeformation
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Renseignez POSTGRES_PASSWORD dans le fichier .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data      # les données survivent aux mises à jour
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plandeformation -d plandeformation"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [interne]                       # joignable par l'application seulement
+
+  app:
+    build: .
+    container_name: plan-formation-app        # c'est ce nom que vise la route Traefik
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: plan-formation-db
+      PGDATABASE: plandeformation
+      PGUSER: plandeformation
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TRUST_PROXY: "1"                        # derrière Traefik, qui fait le HTTPS
+    networks: [interne, dokploy-network]
+
+networks:
+  interne:
+  dokploy-network:
+    external: true
+
+volumes:
+  pgdata:

@@ -1,0 +1,22 @@
+{
+  "name": "plan-de-formation-serveur",
+  "version": "2.1.0",
+  "private": true,
+  "description": "API et hébergement de l'application Plan de formation (PostgreSQL)",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node dev.js",
+    "test": "node test/api.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "pg": "^8.13.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.0"
+  }
+}

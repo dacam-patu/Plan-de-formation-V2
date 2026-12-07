@@ -59,10 +59,31 @@ let selecting = null;   // {rowIdx, a, b} during drag
 let filterTeacher = ""; // id du prof filtré ("" = tous)
 
 /* ========================================================================
-   AUTHENTIFICATION + STOCKAGE EN BASE (Supabase)
+   AUTHENTIFICATION + STOCKAGE EN BASE (serveur de l'établissement)
    ======================================================================== */
 const PREF_KEY = "pdf_v2_prefs";
-let sb=null, me=null, appWired=false;
+let me=null, appWired=false;
+
+/* Appel au serveur (server/app.js). Ne lève jamais d'exception : renvoie
+   toujours {data, error, status}, status 0 signifiant « serveur injoignable ».
+   Le cookie de session part tout seul, l'adresse est relative à la page. */
+async function api(method, path, body){
+  let r;
+  try{
+    r=await fetch("api"+path, {method, credentials:"same-origin",
+      headers: body!==undefined ? {"Content-Type":"application/json"} : {},
+      body: body!==undefined ? JSON.stringify(body) : undefined});
+  }catch(e){ return {data:null, status:0, error:{message:"serveur injoignable (vérifiez votre connexion)"}}; }
+  let j=null; try{ j=await r.json(); }catch(e){}
+  if(!r.ok){
+    /* Session expirée en cours de travail : retour à l'écran de connexion.
+       Les modifications en attente restent dans le cache local et seront
+       reproposées après reconnexion. */
+    if(r.status===401 && me){ me=null; showAuth(); setAuthMsg("Session expirée — reconnectez-vous."); }
+    return {data:null, status:r.status, error:{message:(j&&j.error)||("erreur "+r.status)}};
+  }
+  return {data:j, status:r.status, error:null};
+}
 
 const uuidv4 = () => (crypto.randomUUID ? crypto.randomUUID()
   : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c==='x'?r:(r&0x3|0x8)).toString(16);}));
@@ -77,7 +98,7 @@ function isOwnerOrAdmin(id){ const m=DB.meta&&DB.meta[id]; return !!(m && (m.own
 async function cloudLoad(){
   DB={order:[],plans:{},meta:{},currentId:null,library:[]};
   const pref=loadPref(); DB.library=Array.isArray(pref.library)?pref.library:[];
-  const {data,error}=await sb.from('plans').select('id,owner,name,data,published,updated_at').order('created_at',{ascending:true});
+  const {data,error}=await api('GET','/plans');
   if(error){
     /* Réseau ou base injoignable : on signale l'échec au lieu de laisser croire
        que le compte ne contient aucun plan (l'utilisateur en recréerait). */
@@ -86,17 +107,13 @@ async function cloudLoad(){
     return false;
   }
   cloudLoadFailed=false;
-  /* Plans qu'un collègue m'a explicitement autorisé à modifier (table plan_editors). */
-  const shared=new Set();
-  const ed=await sb.from('plan_editors').select('plan_id').eq('user_id',me.id);
-  if(!ed.error) (ed.data||[]).forEach(r=>shared.add(r.plan_id));
   (data||[]).forEach(row=>{
     let p; try{ p=normalizePlan(row.data && row.data.years ? row.data : {years:[]}); }catch(e){ return; }
     p.name=row.name||p.name;
     DB.plans[row.id]=p; DB.order.push(row.id);
     DB.meta[row.id]={owner:row.owner,published:!!row.published,
-                     canEdit:(row.owner===me.id||me.role==='admin'||shared.has(row.id)),
-                     shared:shared.has(row.id),isNew:false,rev:row.updated_at||null};
+                     canEdit:(row.owner===me.id||me.role==='admin'||!!row.shared),
+                     shared:!!row.shared,isNew:false,rev:row.updated_at||null};
   });
   if(!DB.order.length){   // premier usage : on crée le plan exemple
     const seed=normalizePlan(seedData());
@@ -154,7 +171,7 @@ function persistDebounced(){ savePref(); markDirty(DB.currentId);
 
 async function flushSaves(){
   clearTimeout(saveTimer); saveTimer=null;
-  if(saveRunning || conflictOpen || !sb || !me) return;
+  if(saveRunning || conflictOpen || !me) return;
   saveRunning=true;
   try{
     while(dirty.size){
@@ -178,19 +195,18 @@ function scheduleRetry(){
 }
 
 async function savePlanCloud(id){
-  const p=DB.plans[id], m=DB.meta[id]; if(!p||!m||!sb||!me) return false;
+  const p=DB.plans[id], m=DB.meta[id]; if(!p||!m||!me) return false;
   if(m.isNew){
-    const {data,error}=await sb.from('plans')
-      .insert({id, owner:me.id, name:p.name, data:p, published:!!m.published})
-      .select('updated_at').maybeSingle();
+    const {data,error}=await api('POST','/plans',{id, name:p.name, data:p, published:!!m.published});
     if(error){ toast("Enregistrement impossible : "+error.message); return false; }
     m.isNew=false; m.rev=(data&&data.updated_at)||null; cacheClear(id); return true;
   }
-  let q=sb.from('plans').update({name:p.name, data:p, published:!!m.published}).eq('id',id);
-  if(m.rev) q=q.eq('updated_at', m.rev);          // verrou : n'écraser que la version qu'on a lue
-  const {data,error}=await q.select('updated_at').maybeSingle();
+  /* rev = verrou : le serveur n'écrit que si la ligne porte encore la version qu'on a lue */
+  const {data,error,status}=await api('PUT','/plans/'+id,{name:p.name, data:p, published:!!m.published, rev:m.rev||null});
+  if(status===409 || status===404){ await handleSaveConflict(id); return false; }   // modifié ou supprimé entre-temps
+  if(status===403){   // droit de modification retiré : flushSaves abandonnera ce plan au prochain passage
+    m.canEdit=false; toast("Vous n'avez plus le droit de modifier ce plan."); render(); return false; }
   if(error){ toast("Enregistrement impossible : "+error.message); return false; }
-  if(!data){ await handleSaveConflict(id); return false; }
   m.rev=data.updated_at; cacheClear(id); return true;
 }
 
@@ -201,7 +217,10 @@ function releaseConflict(){ if(!conflictOpen) return; conflictOpen=false; if(dir
 /* Aucune ligne mise à jour : soit un collègue a enregistré depuis, soit le plan a été supprimé. */
 async function handleSaveConflict(id){
   if(conflictOpen) return;
-  const {data}=await sb.from('plans').select('name,data,published,updated_at').eq('id',id).maybeSingle();
+  const {data,error,status}=await api('GET','/plans/'+id);
+  /* Serveur injoignable : on ne sait pas ce qu'il est advenu du plan. Ne rien
+     affirmer ; l'enregistrement sera retenté. */
+  if(error && status!==404) return;
   conflictOpen=true; setSaveState("error");
   if(!data){
     openModal("⚠️ Ce plan n'existe plus en base", (body,foot,close)=>{
@@ -249,10 +268,10 @@ function dropPlanLocally(id){
   savePref(); render();
 }
 
-async function deletePlanCloud(id){ const {error}=await sb.from('plans').delete().eq('id',id); if(error) toast("Suppression impossible : "+error.message); }
+async function deletePlanCloud(id){ const {error}=await api('DELETE','/plans/'+id); if(error) toast("Suppression impossible : "+error.message); }
 async function setPublished(id, val){
   const m=DB.meta[id]; if(!m) return; m.published=val;
-  const {data,error}=await sb.from('plans').update({published:val}).eq('id',id).select('updated_at').maybeSingle();
+  const {data,error}=await api('PUT','/plans/'+id+'/published',{published:val});
   if(error||!data){ toast("Publication impossible : "+((error&&error.message)||"plan introuvable")); m.published=!val; return; }
   m.rev=data.updated_at;
 }
@@ -1030,14 +1049,12 @@ function openShareManager(){
     body.innerHTML='<div class="hint">Chargement…</div>';
     let changed=false;
     (async()=>{
-      const [profRes,edRes]=await Promise.all([
-        sb.from("profiles").select("id,email,full_name,role").order("full_name",{ascending:true}),
-        sb.from("plan_editors").select("user_id").eq("plan_id",id)
-      ]);
+      const [profRes,edRes]=await Promise.all([ api("GET","/users"), api("GET","/plans/"+id+"/editors") ]);
       const err=profRes.error||edRes.error;
       if(err){ body.innerHTML='<div class="auth-msg err">Erreur : '+esc(err.message)+'</div>'; return; }
-      const editors=new Set((edRes.data||[]).map(r=>r.user_id));
-      const people=(profRes.data||[]).filter(u=>u.id!==m.owner);   // le propriétaire a déjà tous les droits
+      const editors=new Set(edRes.data||[]);
+      const people=(profRes.data||[]).filter(u=>u.id!==m.owner)    // le propriétaire a déjà tous les droits
+        .sort((x,y)=>(x.full_name||x.email||"").localeCompare(y.full_name||y.email||"","fr"));
       body.innerHTML="";
 
       /* ---- Visibilité ---- */
@@ -1089,10 +1106,10 @@ function openShareManager(){
             chip.onclick=async()=>{
               chip.disabled=true;
               if(editors.has(u.id)){
-                const {error}=await sb.from("plan_editors").delete().eq("plan_id",id).eq("user_id",u.id);
+                const {error}=await api("DELETE","/plans/"+id+"/editors/"+u.id);
                 if(error) toast("Échec : "+error.message); else { editors.delete(u.id); changed=true; }
               } else {
-                const {error}=await sb.from("plan_editors").insert({plan_id:id, user_id:u.id});
+                const {error}=await api("PUT","/plans/"+id+"/editors/"+u.id);
                 if(error) toast("Échec : "+error.message); else { editors.add(u.id); changed=true; }
               }
               chip.disabled=false; paint();
@@ -1122,7 +1139,7 @@ function openAdminPanel(){
   openModal("🛡️ Administration — comptes & rôles", (body,foot,close)=>{
     body.innerHTML='<div class="hint">Chargement…</div>';
     (async()=>{
-      const {data,error}=await sb.from("profiles").select("id,email,full_name,role").order("created_at",{ascending:true});
+      const {data,error}=await api("GET","/users");
       if(error){ body.innerHTML='<div class="auth-msg err">Erreur : '+esc(error.message)+'</div>'; return; }
       body.innerHTML="";
       // ── Logo de l'établissement (écran de connexion) ──
@@ -1149,7 +1166,7 @@ function openAdminPanel(){
         sel.onchange=async()=>{
           const nr=sel.value, old=u.role;
           if(u.id===me.id && nr!=="admin" && !confirm("Vous retirez votre propre rôle Admin : vous perdrez l'accès à ce panneau. Continuer ?")){ sel.value="admin"; return; }
-          const {error}=await sb.from("profiles").update({role:nr}).eq("id",u.id);
+          const {error}=await api("PUT","/users/"+u.id+"/role",{role:nr});
           if(error){ toast("Échec : "+error.message); sel.value=old; return; }
           u.role=nr; toast("Rôle mis à jour : "+(u.full_name||u.email));
           if(u.id===me.id){ me.role=nr; updateUserBar(); render(); }
@@ -1171,7 +1188,7 @@ function applyLogo(src){ if(!src) return;
 /* recopie le logo par défaut (intégré dans l'écran de connexion) vers la barre du haut */
 function initBrandLogo(){ const def=document.querySelector('#authScreen .logo-lg-img'); const tb=$("#brandLogo"); if(def&&tb&&!tb.src) tb.src=def.src; }
 async function loadSharedLogo(){
-  try{ const {data}=await sb.from('app_settings').select('logo').eq('id',1).maybeSingle(); if(data&&data.logo) applyLogo(data.logo); }catch(e){}
+  const {data}=await api('GET','/settings'); if(data&&data.logo) applyLogo(data.logo);
 }
 function pickLogo(){
   if(!me||me.role!=='admin'){ toast("Réservé aux administrateurs."); return; }
@@ -1181,7 +1198,7 @@ function pickLogo(){
     const rd=new FileReader();
     rd.onload=async()=>{
       const dataURL=rd.result;
-      const {error}=await sb.from('app_settings').update({logo:dataURL, updated_at:new Date().toISOString()}).eq('id',1);
+      const {error}=await api('PUT','/settings/logo',{logo:dataURL});
       if(error){ toast("Échec : "+error.message); return; }
       applyLogo(dataURL); toast("Logo mis à jour ✓");
     };
@@ -1191,7 +1208,7 @@ function pickLogo(){
 }
 async function resetLogo(){
   if(!me||me.role!=='admin'){ toast("Réservé aux administrateurs."); return; }
-  const {error}=await sb.from('app_settings').update({logo:null, updated_at:new Date().toISOString()}).eq('id',1);
+  const {error}=await api('PUT','/settings/logo',{logo:null});
   if(error){ toast("Échec : "+error.message); return; }
   toast("Logo réinitialisé — rechargez la page pour voir le logo par défaut.");
 }
@@ -2261,7 +2278,7 @@ function resetSeed(){
 }
 
 /* =========================================================================
-   AUTH — écran de connexion / inscription (Supabase)
+   AUTH — écran de connexion / inscription
    ========================================================================= */
 let authMode="signin";
 function showAuth(){ $("#authScreen").classList.add("show"); $("#app").style.display="none"; }
@@ -2285,40 +2302,23 @@ function wireAuth(){
     await flushSaves();                       // ne pas partir avec des modifications en attente
     if(dirty.size && !confirm("Des modifications n'ont pas pu être enregistrées en base.\n\n"+
        "Elles restent mémorisées dans ce navigateur et vous seront reproposées à la prochaine connexion.\n\nSe déconnecter quand même ?")) return;
-    await sb.auth.signOut(); me=null; showAuth();
+    me=null; await api('POST','/auth/logout'); showAuth();
   };
 }
 async function doAuth(){
   const email=$("#authEmail").value.trim(), pass=$("#authPass").value;
   if(!email||!pass){ setAuthMsg("Renseignez e-mail et mot de passe."); return; }
   $("#authSubmit").disabled=true; setAuthMsg("Veuillez patienter…", true);
-  try{
-    if(authMode==="signup"){
-      const name=$("#authName").value.trim();
-      const {error}=await sb.auth.signUp({email,password:pass,options:{data:{full_name:name||email}}});
-      if(error) throw error;
-      const {data:s}=await sb.auth.getSession();
-      if(!s.session){ setAuthMsg("Compte créé. Vérifiez votre e-mail pour confirmer, puis connectez-vous.", true); setAuthMode("signin"); $("#authSubmit").disabled=false; return; }
-      await afterLogin(s.session);
-    } else {
-      const {data,error}=await sb.auth.signInWithPassword({email,password:pass});
-      if(error) throw error;
-      await afterLogin(data.session);
-    }
-  }catch(err){ setAuthMsg(traduireAuth(err.message||"Erreur d'authentification")); }
+  const r = authMode==="signup"
+    ? await api('POST','/auth/signup',{email, password:pass, full_name:$("#authName").value.trim()||email})
+    : await api('POST','/auth/login',{email, password:pass});
   $("#authSubmit").disabled=false;
+  if(r.error){ setAuthMsg(r.error.message.charAt(0).toUpperCase()+r.error.message.slice(1)); return; }
+  setAuthMsg(""); $("#authPass").value="";
+  await afterLogin(r.data.user);
 }
-function traduireAuth(msg){
-  if(/Invalid login credentials/i.test(msg)) return "E-mail ou mot de passe incorrect.";
-  if(/Email not confirmed/i.test(msg)) return "E-mail non confirmé : cliquez le lien reçu par e-mail (ou désactivez la confirmation dans Supabase).";
-  if(/already registered|User already/i.test(msg)) return "Un compte existe déjà avec cet e-mail — connectez-vous.";
-  if(/Password should be at least/i.test(msg)) return "Mot de passe trop court (6 caractères minimum).";
-  return msg;
-}
-async function afterLogin(session){
-  me={ id:session.user.id, email:session.user.email, role:"prof", name:session.user.email };
-  try{ const {data:prof}=await sb.from("profiles").select("role,full_name").eq("id",me.id).single();
-       if(prof){ me.role=prof.role||"prof"; me.name=prof.full_name||me.email; } }catch(e){}
+async function afterLogin(user){
+  me={ id:user.id, email:user.email, role:user.role||"prof", name:user.full_name||user.email };
   hideAuth();
   const ok=await cloudLoad();
   if(!appWired){ wire(); appWired=true; }
@@ -2394,18 +2394,12 @@ function updateUserBar(){
    DÉMARRAGE
    ========================================================================= */
 async function boot(){
-  if(typeof supabase==="undefined" || !window.SB_URL || !window.SB_KEY){
-    setAuthMsg("Connexion Internet requise (librairie non chargée) ou configuration Supabase manquante."); showAuth(); return;
-  }
-  sb=supabase.createClient(window.SB_URL, window.SB_KEY);
   wireAuth();
   setAuthMode("signin");
   initBrandLogo();    // logo par défaut dans la barre du haut
   loadSharedLogo();   // logo partagé (lecture publique) → connexion + barre du haut
-  try{
-    const {data:{session}}=await sb.auth.getSession();
-    if(session) await afterLogin(session); else showAuth();
-  }catch(e){ showAuth(); setAuthMsg("Impossible de contacter le serveur : "+e.message); }
-  sb.auth.onAuthStateChange((_e,s)=>{ if(!s){ me=null; showAuth(); } });
+  const r=await api('GET','/me');              // une session est-elle déjà ouverte dans ce navigateur ?
+  if(r.data && r.data.user) await afterLogin(r.data.user);
+  else { showAuth(); if(r.error) setAuthMsg("Impossible de contacter le serveur : "+r.error.message); }
 }
 boot();

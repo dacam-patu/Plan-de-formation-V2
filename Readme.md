@@ -2,7 +2,7 @@
 
 Application web pour **créer, consulter, modifier, partager et imprimer** des plans de formation sous forme de calendrier annuel (type diagramme de Gantt), pensée pour le BTS Électrotechnique mais adaptable à toute formation.
 
-> 🌐 **Version 2 : les plans vivent dans une base en ligne (Supabase).**
+> 🌐 **Version 2 : les plans vivent dans une base PostgreSQL hébergée sur votre propre serveur (VPS).**
 > Chaque professeur a un compte ; les plans peuvent être publiés (lecture) ou partagés en modification.
 > Une connexion Internet est nécessaire.
 
@@ -12,21 +12,28 @@ Application web pour **créer, consulter, modifier, partager et imprimer** des p
 
 ```
 Plan de formation V2/
-├── index.html                ← la page (structure + configuration Supabase)
+├── index.html                ← la page
 ├── app.css                   ← toutes les feuilles de style
 ├── app.js                    ← toute la logique de l'application
 ├── seed.js                   ← le plan BTS fourni en exemple (window.SEED)
 ├── logo.png                  ← logo affiché à la connexion et à l'impression
-├── supabase-setup.sql        ← création des tables + sécurité (RLS)   ─┐
-├── supabase-logo.sql         ← logo partagé géré par l'admin           ├ à exécuter
-├── supabase-fiabilite.sql    ← horodatage anti-écrasement              ─┘  dans Supabase
-├── tests/                    ← vérifications automatiques (Node, sans dépendance)
-├── SETUP-connexion.md        ← mise en place pas à pas de Supabase
+├── server/                   ← le serveur : API, comptes, droits d'accès
+│   ├── app.js                ←   les routes et les règles (qui voit / modifie quoi)
+│   ├── index.js              ←   démarrage (connexion PostgreSQL, création des tables)
+│   ├── schema.sql            ←   les tables
+│   ├── dev.js                ←   essai sur son poste, sans installer PostgreSQL
+│   ├── migrer-depuis-supabase.js  ← reprise des données de l'ancienne base
+│   ├── mot-de-passe.js       ←   mot de passe oublié
+│   └── test/                 ←   vérifications de l'API
+├── Dockerfile, docker-compose.yml, .env.example   ← installation sur le VPS
+├── deployer.sh               ← envoie une nouvelle version sur le VPS
+├── tests/                    ← vérifications de l'application (Node, sans dépendance)
+├── DEPLOIEMENT-VPS.md        ← installation pas à pas sur le VPS
 └── Readme.md                 ← ce document
 ```
 
-> ⚠️ Les cinq fichiers `index.html`, `app.css`, `app.js`, `seed.js` et `logo.png` vont **ensemble**.
-> Copier `index.html` seul ne suffit plus (c'était le cas en V1).
+> ⚠️ La page ne fonctionne plus en ouvrant `index.html` directement : elle a besoin du serveur
+> (`server/`), qui la sert et lui donne accès à la base.
 
 ---
 
@@ -94,7 +101,8 @@ Plan de formation V2/
   - **Co-éditeurs** : les personnes autorisées peuvent **modifier** le plan.
 - Un plan qu'un collègue vous a ouvert affiche le badge **👥 Partagé avec vous**.
 - **Panneau admin** (⋯ → *Administration*) : liste des comptes, changement de rôle, logo de l'établissement.
-- Les droits sont appliqués **côté serveur** (règles RLS PostgreSQL) : ils ne peuvent pas être contournés depuis le navigateur.
+- Sur une base neuve, **le premier compte créé est administrateur**.
+- Les droits sont appliqués **par le serveur** (`server/app.js`) : ils ne peuvent pas être contournés depuis le navigateur.
 
 ### Bibliothèque de blocs
 - **Enregistrer** un bloc (contenu + couleur + police + taille) pour le **réutiliser** dans n'importe quel plan.
@@ -110,7 +118,7 @@ Plan de formation V2/
 
 ## 💾 Comment les données sont enregistrées
 
-Les plans sont **en base** (Supabase), pas dans le fichier. L'enregistrement est automatique, et protégé par trois garde-fous :
+Les plans sont **en base** (PostgreSQL, sur le VPS), pas dans le fichier. L'enregistrement est automatique, et protégé par trois garde-fous :
 
 | Situation | Ce qui se passe |
 |---|---|
@@ -129,55 +137,41 @@ Le témoin en haut de l'écran indique l'état : **🟢 Enregistré**, **🟠 En
 
 ## 🚀 Mise en service
 
-1. Suivre **`SETUP-connexion.md`** pour créer le projet Supabase.
-2. Dans Supabase → *SQL Editor*, exécuter dans l'ordre :
-   `supabase-setup.sql`, puis `supabase-logo.sql`, puis `supabase-fiabilite.sql`.
-3. Renseigner `SB_URL` et `SB_KEY` en haut de **`index.html`** (la clé `anon` est publique, c'est normal).
-4. Héberger le dossier (GitHub Pages, Netlify…) ou l'ouvrir localement.
-5. Créer son compte, puis se donner le rôle admin :
-   ```sql
-   update public.profiles set role = 'admin' where email = 'votre.email@exemple.fr';
-   ```
+**Sur le VPS** — l'application est installée dans `/opt/plan-de-formation` (PostgreSQL + serveur, derrière le Traefik de Dokploy).
+Tout est décrit dans **[`DEPLOIEMENT-VPS.md`](DEPLOIEMENT-VPS.md)** : nom de domaine, **reprise des données de Supabase**, sauvegardes, dépannage.
+
+Pour envoyer une nouvelle version :
+
+```bash
+./deployer.sh        # lance les tests, envoie les fichiers, relance l'application (la base n'est pas touchée)
+```
+
+**Sur son poste, pour essayer** — aucune base à installer :
+
+```bash
+cd server && npm install && npm run dev     # http://localhost:8765
+```
 
 ---
 
-## ⏰ Empêcher la mise en pause du projet
-
-Sur le **plan gratuit**, Supabase suspend un projet après **7 jours sans la moindre requête**,
-et démonte l’instance : le domaine ne répond plus et l’application affiche « Failed to fetch ».
-Les données ne sont pas perdues, mais il faut aller cliquer **Restore project** dans le tableau de bord.
-
-Pour que ça n’arrive plus, le dépôt contient une tâche programmée GitHub Actions :
-[`.github/workflows/garder-supabase-actif.yml`](.github/workflows/garder-supabase-actif.yml).
-
-- Elle interroge la base **tous les 2 jours** (une vraie lecture, pas un simple ping réseau).
-- Elle tourne **chez GitHub** : aucun ordinateur à laisser allumé pendant les vacances.
-- **Aucune configuration** : l’adresse et la clé publique sont lues dans `index.html`.
-- Si la base ne répond pas, la tâche **échoue volontairement** et GitHub vous envoie un e-mail :
-  vous êtes prévenu *avant* d’avoir besoin de l’application.
-- Elle écrit un marqueur `.github/derniere-visite.txt` **une fois par mois**, ce qui empêche GitHub
-  de désactiver la programmation après 60 jours sans activité sur le dépôt.
-
-> ⚠️ Cette tâche **entretient** un projet actif, elle ne peut pas en **réveiller** un déjà en pause.
-> Si le projet dort, restaurez-le une fois à la main ; ensuite elle prend le relais.
-
-Pour la tester tout de suite : onglet **Actions** du dépôt → *Garder Supabase actif* → **Run workflow**.
-
----
 ## 🧪 Vérifications automatiques
 
 ```bash
-node tests/run.js
+node tests/run.js                 # l'application
+cd server && npm install && npm test   # l'API
 ```
 
-Aucune dépendance à installer. `app.js` est chargé dans Node avec un DOM minimal et un faux Supabase ; les tests couvrent l'enregistrement (file d'attente, cache de secours, verrou anti-écrasement) et le recalage des activités quand on retire ou rajoute des semaines.
+- **Application** : aucune dépendance. `app.js` est chargé dans Node avec un DOM minimal et un faux serveur ; les tests couvrent l'enregistrement (file d'attente, cache de secours, verrou anti-écrasement) et le recalage des activités quand on retire ou rajoute des semaines.
+- **API** : le vrai code du serveur tourne sur un PostgreSQL embarqué en mémoire. Les tests vérifient surtout les **droits** (plan privé invisible, lecture seule d'un plan publié, co-édition, réservé admin) et le verrou anti-écrasement.
 
 ---
 
 ## ⚙️ Détails techniques
 
-- **100 % front-end** : HTML + CSS + JavaScript « vanilla », aucun build, une seule dépendance chargée par CDN (`@supabase/supabase-js`).
-- **Base** : PostgreSQL (Supabase). Tables `profiles`, `plans` (le plan entier en `jsonb`), `plan_editors`, `app_settings`. Sécurité par **Row Level Security**.
+- **Page** : HTML + CSS + JavaScript « vanilla », aucun build, aucune librairie externe.
+- **Serveur** : Node.js sans framework, deux dépendances (`pg`, `bcryptjs`). Il sert la page et l'API `/api/…` sur la même adresse.
+- **Base** : PostgreSQL. Tables `users`, `sessions`, `plans` (le plan entier en `jsonb`), `plan_editors`, `app_settings`.
+- **Comptes** : mots de passe hachés (bcrypt) ; session par cookie `HttpOnly` de 30 jours ; 10 essais de connexion ratés bloquent l'adresse un quart d'heure.
 - **Anti-écrasement** : `plans.updated_at` sert de numéro de version ; l'enregistrement n'aboutit que si la ligne porte encore la version lue au chargement.
 - **Cache de secours** : `localStorage`, clé `pdf_v2_cache` (vidée dès confirmation en base). Préférences dans `pdf_v2_prefs`.
 - **Calendrier** : numéros de semaine **ISO 8601** calculés à partir des dates réelles.

@@ -1,4 +1,4 @@
-/* Banc d'essai : charge app.js dans Node avec un DOM minimal et un faux Supabase,
+/* Banc d'essai : charge app.js dans Node avec un DOM minimal et un faux serveur,
    pour vérifier la file d'enregistrement sans navigateur ni réseau. */
 const fs = require('fs');
 const vm = require('vm');
@@ -25,7 +25,8 @@ function makeEl(tag) {
   return el;
 }
 
-function buildSandbox(supabaseStub) {
+/* `fetchStub` tient lieu de serveur ; sans lui, tout appel réseau échoue. */
+function buildSandbox(fetchStub) {
   const store = {};
   const doc = {
     documentElement: { style: { setProperty() { }, getPropertyValue() { return '240px'; } } },
@@ -48,7 +49,7 @@ function buildSandbox(supabaseStub) {
       setItem: (k, v) => { store[k] = String(v); },
       removeItem: k => { delete store[k]; }
     },
-    supabase: supabaseStub,
+    fetch: fetchStub || (async () => { throw new Error('pas de réseau dans ce test'); }),
     getSelection: () => ({ removeAllRanges() { }, addRange() { } }),
     alert() { }, confirm: () => true, prompt: () => null,
     URL: { createObjectURL: () => '', revokeObjectURL() { } },
@@ -59,8 +60,6 @@ function buildSandbox(supabaseStub) {
   sandbox.globalThis = sandbox;
   sandbox.addEventListener = () => { };
   sandbox.removeEventListener = () => { };
-  sandbox.SB_URL = 'https://example.supabase.co';
-  sandbox.SB_KEY = 'anon';
   return sandbox;   // window.SEED est posé par seed.js, exécuté dans ce même contexte
 }
 

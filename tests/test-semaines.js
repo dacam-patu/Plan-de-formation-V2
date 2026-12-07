@@ -6,7 +6,7 @@ const PROJ = process.argv[2] || path.join(__dirname, '..');
 const appjs = fs.readFileSync(path.join(PROJ, 'app.js'), 'utf8').replace(/\r?\nboot\(\);\r?\n?$/, '\n');
 const seedjs = fs.readFileSync(path.join(PROJ, 'seed.js'), 'utf8');
 
-const S = buildSandbox({ createClient: () => ({ from: () => ({}), auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange() { } } }) });
+const S = buildSandbox();
 vm.createContext(S);
 vm.runInContext(seedjs, S, { filename: 'seed.js' });
 vm.runInContext(appjs, S, { filename: 'app.js' });

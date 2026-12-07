@@ -1,0 +1,383 @@
+/* ============================================================================
+   Plan de formation — serveur (API + fichiers de l'application)
+   ----------------------------------------------------------------------------
+   Remplace Supabase : comptes, sessions, plans, partage, réglages.
+   Les règles d'accès autrefois écrites en RLS sont appliquées ici :
+     - voir un plan     : propriétaire, co-éditeur, admin, ou plan publié
+     - modifier un plan : propriétaire, co-éditeur, admin
+     - supprimer / publier / gérer les co-éditeurs : propriétaire, admin
+     - rôles et logo    : admin
+   `createApp` reçoit une fonction `query(sql, params)` : le vrai serveur lui
+   passe PostgreSQL (index.js), les tests une base en mémoire.
+   ============================================================================ */
+'use strict';
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const bcrypt = require('bcryptjs');
+
+const COOKIE = 'pdf_session';
+const SESSION_DAYS = 30;
+const MAX_BODY = 8 * 1024 * 1024;          // un plan complet pèse quelques centaines de Ko
+const MAX_LOGO = 700 * 1024;               // ~400 Ko d'image une fois encodée en base64
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/* Seuls ces fichiers sont servis : ni .env, ni .git, ni le code du serveur. */
+const STATIC = {
+  'index.html': 'text/html; charset=utf-8',
+  'app.css': 'text/css; charset=utf-8',
+  'app.js': 'text/javascript; charset=utf-8',
+  'seed.js': 'text/javascript; charset=utf-8',
+  'logo.png': 'image/png'
+};
+
+/* updated_at est renvoyé en texte, à la microseconde : c'est le numéro de
+   version du plan, il doit revenir du navigateur exactement tel qu'il est parti. */
+const REV = `to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as updated_at`;
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
+/* Sert à dépenser le même temps de calcul quand l'e-mail est inconnu. */
+const DUMMY_HASH = bcrypt.hashSync('x', 10);
+
+function createApp({ query, staticDir, trustProxy = false }) {
+  const q = async (sql, params) => (await query(sql, params)).rows;
+
+  /* ---- limitation des essais de connexion : 10 échecs / 15 min par IP + e-mail ---- */
+  const failures = new Map();
+  const WINDOW = 15 * 60 * 1000, MAX_FAILS = 10;
+  function clientIp(req) {
+    const fwd = trustProxy && req.headers['x-forwarded-for'];
+    return fwd ? String(fwd).split(',')[0].trim() : (req.socket.remoteAddress || '');
+  }
+  function tooManyFailures(key) {
+    const f = failures.get(key);
+    if (f && f.until < Date.now()) { failures.delete(key); return false; }
+    return !!f && f.count >= MAX_FAILS;
+  }
+  function noteFailure(key) {
+    if (failures.size > 10000) failures.clear();
+    const f = failures.get(key);
+    if (f && f.until > Date.now()) f.count++;
+    else failures.set(key, { count: 1, until: Date.now() + WINDOW });
+  }
+
+  /* ---- sessions ---- */
+  function readCookie(req) {
+    for (const part of String(req.headers.cookie || '').split(';')) {
+      const i = part.indexOf('=');
+      if (i > 0 && part.slice(0, i).trim() === COOKIE) return part.slice(i + 1).trim();
+    }
+    return null;
+  }
+  function cookieHeader(req, value, maxAge) {
+    const https = trustProxy && req.headers['x-forwarded-proto'] === 'https';
+    return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${https ? '; Secure' : ''}`;
+  }
+  async function openSession(req, res, userId) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    await q(`delete from sessions where expires_at < now()`);
+    await q(`insert into sessions (token_hash, user_id, expires_at)
+             values ($1, $2, now() + make_interval(days => $3))`, [sha256(token), userId, SESSION_DAYS]);
+    res.setHeader('Set-Cookie', cookieHeader(req, token, SESSION_DAYS * 86400));
+  }
+  async function currentUser(req) {
+    const token = readCookie(req);
+    if (!token) return null;
+    const rows = await q(
+      `select u.id, u.email, u.full_name, u.role
+         from sessions s join users u on u.id = s.user_id
+        where s.token_hash = $1 and s.expires_at > now()`, [sha256(token)]);
+    return rows[0] || null;
+  }
+
+  /* ---- droits sur un plan ---- */
+  async function planAccess(id, me) {
+    if (!UUID.test(id)) throw new HttpError(400, 'Identifiant de plan invalide.');
+    const rows = await q(
+      `select p.owner, p.published,
+              exists(select 1 from plan_editors e where e.plan_id = p.id and e.user_id = $2) as shared
+         from plans p where p.id = $1`, [id, me.id]);
+    const r = rows[0];
+    if (!r) return null;
+    const owner = r.owner === me.id || me.role === 'admin';
+    const edit = owner || r.shared;
+    return { owner, edit, view: edit || r.published };
+  }
+  /* Un plan qu'on n'a pas le droit de voir est indiscernable d'un plan inexistant. */
+  async function requirePlan(id, me, level) {
+    const a = await planAccess(id, me);
+    if (!a || !a.view) throw new HttpError(404, 'Plan introuvable.');
+    if (!a[level]) throw new HttpError(403, "Vous n'avez pas le droit de faire cela sur ce plan.");
+    return a;
+  }
+  function planFields(body) {
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 200) : '';
+    if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data))
+      throw new HttpError(400, 'Contenu du plan invalide.');
+    return { name: name || 'Plan de formation', data: JSON.stringify(body.data), published: !!body.published };
+  }
+
+  /* ======================================================================
+     ROUTES   [méthode, chemin, accès, fonction]   accès : public | user | admin
+     ====================================================================== */
+  const routes = [
+    /* ---- comptes ---- */
+    ['POST', /^\/auth\/signup$/, 'public', async ({ req, res, body }) => {
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      const fullName = String(body.full_name || '').trim().slice(0, 200) || email;
+      if (!EMAIL.test(email) || email.length > 200) throw new HttpError(400, 'Adresse e-mail invalide.');
+      if (password.length < 8) throw new HttpError(400, 'Mot de passe trop court (8 caractères minimum).');
+      if (password.length > 200) throw new HttpError(400, 'Mot de passe trop long.');
+      const id = crypto.randomUUID();
+      const hash = await bcrypt.hash(password, 10);
+      let rows;
+      try {
+        rows = await q(
+          `insert into users (id, email, password_hash, full_name, role)
+           select $1, $2, $3, $4, case when exists(select 1 from users) then 'prof' else 'admin' end
+           returning id, email, full_name, role`, [id, email, hash, fullName]);
+      } catch (e) {
+        if (e.code === '23505') throw new HttpError(409, 'Un compte existe déjà avec cet e-mail — connectez-vous.');
+        throw e;
+      }
+      await openSession(req, res, id);
+      return { user: rows[0] };
+    }],
+
+    ['POST', /^\/auth\/login$/, 'public', async ({ req, res, body }) => {
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      const key = clientIp(req) + '|' + email;
+      if (tooManyFailures(key)) throw new HttpError(429, 'Trop de tentatives. Réessayez dans un quart d\'heure.');
+      const rows = await q(`select id, email, full_name, role, password_hash from users where email = $1`, [email]);
+      const u = rows[0];
+      const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY_HASH);
+      if (!u || !ok) { noteFailure(key); throw new HttpError(401, 'E-mail ou mot de passe incorrect.'); }
+      failures.delete(key);
+      await openSession(req, res, u.id);
+      return { user: { id: u.id, email: u.email, full_name: u.full_name, role: u.role } };
+    }],
+
+    ['POST', /^\/auth\/logout$/, 'public', async ({ req, res }) => {
+      const token = readCookie(req);
+      if (token) await q(`delete from sessions where token_hash = $1`, [sha256(token)]);
+      res.setHeader('Set-Cookie', cookieHeader(req, '', 0));
+      return { ok: true };
+    }],
+
+    /* 200 même sans session : c'est la question posée au démarrage de l'appli. */
+    ['GET', /^\/me$/, 'public', async ({ me }) => ({ user: me })],
+
+    ['GET', /^\/users$/, 'user', async () =>
+      q(`select id, email, full_name, role from users order by created_at, email`)],
+
+    ['PUT', /^\/users\/([^/]+)\/role$/, 'admin', async ({ params, body }) => {
+      const id = params[0], role = body.role;
+      if (!UUID.test(id)) throw new HttpError(400, 'Identifiant de compte invalide.');
+      if (role !== 'admin' && role !== 'prof') throw new HttpError(400, 'Rôle invalide.');
+      /* Refuser de retirer le dernier administrateur : plus personne ne pourrait en renommer un. */
+      const rows = await q(
+        `update users set role = $2
+          where id = $1 and ($2 = 'admin' or exists(select 1 from users where role = 'admin' and id <> $1))
+          returning id`, [id, role]);
+      if (!rows[0]) {
+        const there = await q(`select 1 from users where id = $1`, [id]);
+        if (!there[0]) throw new HttpError(404, 'Compte introuvable.');
+        throw new HttpError(409, 'Impossible : ce compte est le dernier administrateur.');
+      }
+      return { ok: true };
+    }],
+
+    /* ---- plans ---- */
+    ['GET', /^\/plans$/, 'user', async ({ me }) =>
+      q(`select p.id, p.owner, p.name, p.data, p.published, ${REV},
+                (e.user_id is not null) as shared
+           from plans p
+           left join plan_editors e on e.plan_id = p.id and e.user_id = $1
+          where $2 or p.published or p.owner = $1 or e.user_id is not null
+          order by p.created_at, p.id`, [me.id, me.role === 'admin'])],
+
+    ['POST', /^\/plans$/, 'user', async ({ me, body }) => {
+      if (!UUID.test(String(body.id || ''))) throw new HttpError(400, 'Identifiant de plan invalide.');
+      const f = planFields(body);
+      /* Si la réponse d'une création s'est perdue en route, le navigateur la
+         renvoie : on la traite alors comme une mise à jour, pas comme un doublon. */
+      const rows = await q(
+        `insert into plans (id, owner, name, data, published) values ($1, $2, $3, $4::jsonb, $5)
+         on conflict (id) do update
+           set name = excluded.name, data = excluded.data, published = excluded.published,
+               updated_at = clock_timestamp()
+           where plans.owner = excluded.owner
+         returning ${REV}`, [body.id, me.id, f.name, f.data, f.published]);
+      if (!rows[0]) throw new HttpError(409, 'Un autre plan porte déjà cet identifiant.');
+      return rows[0];
+    }],
+
+    ['GET', /^\/plans\/([^/]+)$/, 'user', async ({ me, params }) => {
+      await requirePlan(params[0], me, 'view');
+      const rows = await q(`select id, owner, name, data, published, ${REV} from plans where id = $1`, [params[0]]);
+      if (!rows[0]) throw new HttpError(404, 'Plan introuvable.');
+      return rows[0];
+    }],
+
+    /* Enregistrement. `rev` = version lue par le navigateur ; si la ligne en
+       porte une autre, quelqu'un a enregistré entre-temps : 409, rien n'est écrit. */
+    ['PUT', /^\/plans\/([^/]+)$/, 'user', async ({ me, params, body }) => {
+      const a = await requirePlan(params[0], me, 'edit');
+      const f = planFields(body);
+      const rev = body.rev == null ? null : String(body.rev);
+      const rows = await q(
+        `update plans
+            set name = $2, data = $3::jsonb,
+                published = case when $5 then $4 else published end,   -- publier reste réservé au propriétaire
+                updated_at = clock_timestamp()
+          where id = $1 and ($6::text is null or updated_at = $6::timestamptz)
+          returning ${REV}`, [params[0], f.name, f.data, f.published, a.owner, rev]);
+      if (!rows[0]) throw new HttpError(409, 'Ce plan a été modifié par quelqu\'un d\'autre.');
+      return rows[0];
+    }],
+
+    ['PUT', /^\/plans\/([^/]+)\/published$/, 'user', async ({ me, params, body }) => {
+      await requirePlan(params[0], me, 'owner');
+      const rows = await q(
+        `update plans set published = $2, updated_at = clock_timestamp() where id = $1 returning ${REV}`,
+        [params[0], !!body.published]);
+      if (!rows[0]) throw new HttpError(404, 'Plan introuvable.');
+      return rows[0];
+    }],
+
+    ['DELETE', /^\/plans\/([^/]+)$/, 'user', async ({ me, params }) => {
+      const a = await planAccess(params[0], me);
+      if (!a || !a.view) return { ok: true };                    // déjà supprimé : rien à faire
+      if (!a.owner) throw new HttpError(403, 'Seul le propriétaire du plan (ou un admin) peut le supprimer.');
+      await q(`delete from plans where id = $1`, [params[0]]);
+      return { ok: true };
+    }],
+
+    /* ---- co-éditeurs ---- */
+    ['GET', /^\/plans\/([^/]+)\/editors$/, 'user', async ({ me, params }) => {
+      await requirePlan(params[0], me, 'owner');
+      return (await q(`select user_id from plan_editors where plan_id = $1`, [params[0]])).map(r => r.user_id);
+    }],
+
+    ['PUT', /^\/plans\/([^/]+)\/editors\/([^/]+)$/, 'user', async ({ me, params }) => {
+      await requirePlan(params[0], me, 'owner');
+      if (!UUID.test(params[1])) throw new HttpError(400, 'Identifiant de compte invalide.');
+      try {
+        await q(`insert into plan_editors (plan_id, user_id) values ($1, $2) on conflict do nothing`, params);
+      } catch (e) {
+        if (e.code === '23503') throw new HttpError(404, 'Compte introuvable.');
+        throw e;
+      }
+      return { ok: true };
+    }],
+
+    ['DELETE', /^\/plans\/([^/]+)\/editors\/([^/]+)$/, 'user', async ({ me, params }) => {
+      await requirePlan(params[0], me, 'owner');
+      if (!UUID.test(params[1])) throw new HttpError(400, 'Identifiant de compte invalide.');
+      await q(`delete from plan_editors where plan_id = $1 and user_id = $2`, params);
+      return { ok: true };
+    }],
+
+    /* ---- réglages ---- */
+    /* Lecture publique : le logo s'affiche sur l'écran de connexion. */
+    ['GET', /^\/settings$/, 'public', async () =>
+      (await q(`select logo from app_settings where id = 1`))[0] || { logo: null }],
+
+    ['PUT', /^\/settings\/logo$/, 'admin', async ({ body }) => {
+      const logo = body.logo == null ? null : String(body.logo);
+      if (logo !== null && (!/^data:image\//.test(logo) || logo.length > MAX_LOGO))
+        throw new HttpError(400, 'Image invalide ou trop lourde (max ~400 Ko).');
+      await q(`update app_settings set logo = $1, updated_at = now() where id = 1`, [logo]);
+      return { ok: true };
+    }]
+  ];
+
+  /* ---- plomberie HTTP ---- */
+  function readBody(req) {
+    return new Promise((resolve, reject) => {
+      const chunks = []; let size = 0;
+      req.on('data', c => {
+        size += c.length;
+        if (size > MAX_BODY) { reject(new HttpError(413, 'Requête trop volumineuse.')); req.destroy(); return; }
+        chunks.push(c);
+      });
+      req.on('end', () => {
+        if (!size) return resolve({});
+        try {
+          const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          resolve(v && typeof v === 'object' ? v : {});
+        } catch (e) { reject(new HttpError(400, 'JSON invalide.')); }
+      });
+      req.on('error', reject);
+    });
+  }
+  function sendJson(res, status, value) {
+    const buf = Buffer.from(JSON.stringify(value));
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8', 'Content-Length': buf.length,
+      'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'
+    });
+    res.end(buf);
+  }
+  /* Une écriture ne doit venir que de l'application elle-même, pas d'un autre site. */
+  function sameOrigin(req) {
+    const origin = req.headers.origin;
+    if (!origin) return true;
+    let host; try { host = new URL(origin).host; } catch (e) { return false; }
+    return host === req.headers.host || (trustProxy && host === req.headers['x-forwarded-host']);
+  }
+
+  async function handleApi(req, res, pathname) {
+    for (const [method, re, access, fn] of routes) {
+      const m = re.exec(pathname);
+      if (!m) continue;
+      if (method !== req.method) continue;
+      if (req.method !== 'GET' && !sameOrigin(req)) throw new HttpError(403, 'Origine de la requête refusée.');
+      const me = await currentUser(req);
+      if (access !== 'public' && !me) throw new HttpError(401, 'Session expirée — reconnectez-vous.');
+      if (access === 'admin' && me.role !== 'admin') throw new HttpError(403, 'Réservé aux administrateurs.');
+      const body = req.method === 'GET' ? {} : await readBody(req);
+      return sendJson(res, 200, await fn({ req, res, me, body, params: m.slice(1) }));
+    }
+    throw new HttpError(404, 'Adresse inconnue.');
+  }
+
+  function serveStatic(req, res, pathname) {
+    let name;
+    try { name = decodeURIComponent(pathname).replace(/^\/+/, '') || 'index.html'; } catch (e) { name = ''; }
+    const type = Object.prototype.hasOwnProperty.call(STATIC, name) ? STATIC[name] : null;
+    if (!type || (req.method !== 'GET' && req.method !== 'HEAD')) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Introuvable'); return;
+    }
+    fs.readFile(path.join(staticDir, name), (err, buf) => {
+      if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Introuvable'); return; }
+      /* no-cache : le navigateur revalide à chaque visite, une mise à jour est donc vue tout de suite. */
+      res.writeHead(200, { 'Content-Type': type, 'Content-Length': buf.length,
+                           'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      res.end(req.method === 'HEAD' ? undefined : buf);
+    });
+  }
+
+  return async function handle(req, res) {
+    try {
+      const pathname = new URL(req.url, 'http://localhost').pathname;
+      if (pathname === '/api' || pathname.startsWith('/api/')) await handleApi(req, res, pathname.slice(4));
+      else serveStatic(req, res, pathname);
+    } catch (e) {
+      if (res.headersSent) { res.end(); return; }
+      if (e instanceof HttpError) return sendJson(res, e.status, { error: e.message });
+      /* Classe 22 de PostgreSQL = donnée mal formée (date, uuid…) envoyée par le client. */
+      if (e && typeof e.code === 'string' && e.code.startsWith('22')) return sendJson(res, 400, { error: 'Requête invalide.' });
+      console.error(e);
+      sendJson(res, 500, { error: 'Erreur interne du serveur.' });
+    }
+  };
+}
+
+module.exports = { createApp };

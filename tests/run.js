@@ -1,6 +1,7 @@
 /* Lance toutes les vérifications :  node tests/run.js
    Aucun navigateur, aucun réseau, aucune dépendance : app.js est exécuté dans
-   un contexte Node avec un DOM minimal et un faux Supabase (tests/harness.js). */
+   un contexte Node avec un DOM minimal et un faux serveur (tests/harness.js).
+   L'API elle-même a ses propres vérifications :  cd server && npm test */
 const { execFileSync } = require('child_process');
 const path = require('path');
 const files = ['test-enregistrement.js', 'test-semaines.js', 'test-vacances.js', 'test-dates.js', 'test-deplacement.js'];

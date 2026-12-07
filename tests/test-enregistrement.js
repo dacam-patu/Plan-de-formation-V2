@@ -11,67 +11,51 @@ const PROJ = process.argv[2] || path.join(__dirname, '..');
 const appjs = fs.readFileSync(path.join(PROJ, 'app.js'), 'utf8').replace(/\r?\nboot\(\);\r?\n?$/, '\n');
 const seedjs = fs.readFileSync(path.join(PROJ, 'seed.js'), 'utf8');
 
-// ---- faux Supabase : table `plans` en mémoire ------------------------------
+// ---- faux serveur : table `plans` en mémoire, mêmes réponses que server/app.js ----
 function makeDb() { return { rows: new Map(), log: [], fail: false }; }
 
-function makeStub(db) {
+function makeFetch(db) {
   let bump = 0;
-  const table = () => {
-    const st = { filters: {}, op: null, payload: null };
-    async function run(single) {
-      if (db.fail) return { data: null, error: { message: 'réseau indisponible' } };
-      if (st.op === 'select' && !st.filters.id) return { data: [...db.rows.values()], error: null };
-      if (st.op === 'select') return { data: db.rows.get(st.filters.id) || null, error: null };
-      if (st.op === 'insert') {
-        const row = Object.assign({ created_at: new Date().toISOString() }, st.payload,
-          { updated_at: new Date(Date.now() + (++bump)).toISOString() });
-        db.rows.set(row.id, row); db.log.push('insert ' + row.name);
-        return { data: single ? { updated_at: row.updated_at } : [row], error: null };
-      }
-      if (st.op === 'update') {
-        const r = db.rows.get(st.filters.id);
-        if (!r) return { data: null, error: null };
-        if ('updated_at' in st.filters && r.updated_at !== st.filters.updated_at) {
-          db.log.push('CONFLIT ' + (r.name || ''));
-          return { data: null, error: null };                     // 0 ligne : verrou déclenché
-        }
-        Object.assign(r, st.payload);
-        r.updated_at = new Date(Date.now() + (++bump)).toISOString();   // ce que fait le trigger SQL
-        db.log.push('update ' + r.name);
-        return { data: single ? { updated_at: r.updated_at } : [r], error: null };
-      }
-      if (st.op === 'delete') { db.rows.delete(st.filters.id); return { data: null, error: null }; }
-      return { data: null, error: null };
+  const rev = () => new Date(Date.now() + (++bump)).toISOString();
+  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  return async function fetch(url, opt) {
+    if (db.fail) throw new Error('réseau indisponible');
+    const method = (opt && opt.method) || 'GET';
+    const body = opt && opt.body ? JSON.parse(opt.body) : {};
+    const m = /^api\/plans(?:\/([^\/]+))?$/.exec(url);
+    if (!m) return reply(404, { error: 'adresse inconnue : ' + url });
+    const id = m[1];
+    if (method === 'GET' && !id) return reply(200, [...db.rows.values()]);
+    if (method === 'GET') return db.rows.has(id) ? reply(200, db.rows.get(id)) : reply(404, { error: 'Plan introuvable.' });
+    if (method === 'POST') {
+      const row = { id: body.id, owner: 'u1', name: body.name, data: body.data, published: body.published, updated_at: rev() };
+      db.rows.set(row.id, row); db.log.push('insert ' + row.name);
+      return reply(200, { updated_at: row.updated_at });
     }
-    const api = {
-      select() { if (!st.op) st.op = 'select'; return api; },
-      insert(p) { st.op = 'insert'; st.payload = p; return api; },
-      update(p) { st.op = 'update'; st.payload = p; return api; },
-      delete() { st.op = 'delete'; return api; },
-      eq(k, v) { st.filters[k] = v; return api; },
-      order() { return run(); },
-      maybeSingle() { return run(true); },
-      single() { return run(true); },
-      then(res, rej) { return run().then(res, rej); }
-    };
-    return api;
-  };
-  return {
-    createClient: () => ({
-      from: table,
-      auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange() { }, signOut: async () => { } }
-    })
+    if (method === 'PUT') {
+      const r = db.rows.get(id);
+      if (!r) return reply(404, { error: 'Plan introuvable.' });
+      if (body.rev && r.updated_at !== body.rev) {
+        db.log.push('CONFLIT ' + (r.name || ''));
+        return reply(409, { error: 'modifié entre-temps' });    // verrou déclenché
+      }
+      Object.assign(r, { name: body.name, data: body.data, published: body.published, updated_at: rev() });
+      db.log.push('update ' + r.name);
+      return reply(200, { updated_at: r.updated_at });
+    }
+    if (method === 'DELETE') { db.rows.delete(id); return reply(200, { ok: true }); }
+    return reply(404, { error: 'méthode inconnue' });
   };
 }
 
 function load(db) {
-  const S = buildSandbox(makeStub(db));
+  const S = buildSandbox(makeFetch(db));
   vm.createContext(S);
   vm.runInContext(seedjs, S, { filename: 'seed.js' });
   vm.runInContext(appjs, S, { filename: 'app.js' });
-  // `sb` et `me` sont des `let` de portée lexicale globale : on les affecte
-  // depuis le même contexte, pas via une propriété du sandbox.
-  vm.runInContext("sb = supabase.createClient(); me = {id:'u1', role:'prof', email:'p@x', name:'P'};", S);
+  // `me` est un `let` de portée lexicale globale : on l'affecte depuis le
+  // même contexte, pas via une propriété du sandbox.
+  vm.runInContext("me = {id:'u1', role:'prof', email:'p@x', name:'P'};", S);
   return S;
 }
 const ev = (S, code) => vm.runInContext(code, S);

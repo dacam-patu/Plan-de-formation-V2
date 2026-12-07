@@ -1,0 +1,110 @@
+# 🖥️ Plan de formation sur le VPS
+
+L'application et sa base de données tournent **sur le VPS** (`72.62.250.136`) : plus de Supabase,
+plus de mise en pause. Elle est installée **à côté de Dokploy**, sur le même modèle que
+`inventaire-melec` : un dossier dans `/opt`, des conteneurs branchés sur le réseau de Traefik.
+
+| Conteneur | Rôle |
+|---|---|
+| `plan-formation-db`  | PostgreSQL 16 — comptes, plans, partages. Aucun port ouvert : seule l'application lui parle. |
+| `plan-formation-app` | Le serveur Node : il sert la page **et** l'API, et applique les droits d'accès. |
+
+Le HTTPS est fait par **Traefik** (celui de Dokploy), comme pour les autres sites du VPS.
+
+```
+/opt/plan-de-formation/
+├── src/                 ← les fichiers de l'application + docker-compose.yml + .env (mot de passe de la base)
+├── sauvegardes/         ← une copie de la base par nuit, 30 jours conservés
+├── sauvegarder.sh       ← lancé chaque nuit à 2 h 40 (/etc/cron.d/plan-de-formation)
+└── mettre-a-jour.sh     ← reconstruit et relance l'application
+```
+
+---
+
+## Mettre l'application à jour
+
+Depuis ce dossier, sur le poste de travail (Git Bash) :
+
+```bash
+./deployer.sh
+```
+
+Le script envoie les fichiers sur le VPS puis relance l'application. **La base n'est pas touchée.**
+
+## Adresse : https://plan2.mypatuelec.cloud
+
+Traefik lit ses routes dans `/etc/dokploy/traefik/dynamic/`. Celle de l'application est
+`/etc/dokploy/traefik/dynamic/plan-formation.yml` : elle envoie `plan2.mypatuelec.cloud`
+vers `http://plan-formation-app:3000`.
+
+L'ancienne version (Supabase) existe encore dans Dokploy, sous le nom `plan-de-formation-2v`, avec sa
+propre route vers la même adresse. La ligne `priority: 1000` du fichier fait passer la nouvelle devant.
+
+- **Revenir à l'ancienne version** : supprimer `plan-formation.yml` (effet immédiat).
+- **Faire le ménage, une fois la nouvelle version adoptée** : supprimer l'application
+  `plan-de-formation-2v` dans Dokploy. Les lignes `priority` deviennent alors inutiles (mais ne gênent pas).
+- **Changer d'adresse** : remplacer le domaine aux deux endroits du fichier. Le nouveau domaine doit
+  d'abord pointer sur le VPS (enregistrement DNS de type **A** vers `72.62.250.136`) ; Traefik demande
+  le certificat HTTPS tout seul à la première visite.
+
+## Reprendre les données de Supabase
+
+À faire **le plus tôt possible** : tant que ce n'est pas fait, personne ne retrouve ses plans.
+Si quelqu'un a déjà recréé son compte sur la nouvelle base (même e-mail), ce compte est gardé avec son
+nouveau mot de passe et ses anciens plans lui sont rattachés.
+
+1. Dans Supabase : si le projet est en pause, cliquer **Restore project**. Puis **Connect → Session pooler**
+   et copier l'adresse `postgresql://postgres.xxxx:[MOT-DE-PASSE]@…pooler.supabase.com:5432/postgres`
+   (le mot de passe est celui de la base, choisi à la création du projet).
+2. Sur le VPS :
+
+```bash
+cd /opt/plan-de-formation/src
+docker compose run --rm \
+  -e SUPABASE_DB_URL='postgresql://postgres.xxxx:MOTDEPASSE@aws-0-eu-west-3.pooler.supabase.com:5432/postgres' \
+  app node server/migrer-depuis-supabase.js
+```
+
+Le script recopie les comptes, les plans, les partages et le logo, puis affiche le décompte.
+**Les mots de passe sont conservés** : chacun se connecte comme avant, et les administrateurs le restent.
+Il peut être relancé sans risque (ce qui est déjà recopié est laissé tel quel).
+
+## Comptes
+
+- Sur une base neuve, **le tout premier compte créé devient administrateur**.
+- Les suivants sont *Professeur* ; l'admin change les rôles dans **⋯ → Administration**.
+
+---
+
+## Dépannage (sur le VPS, en SSH)
+
+| Besoin | Commande |
+|---|---|
+| État des conteneurs | `cd /opt/plan-de-formation/src && docker compose ps` |
+| Journaux | `docker logs -f plan-formation-app` |
+| Console SQL | `docker exec -it plan-formation-db psql -U plandeformation plandeformation` |
+| Redonner le rôle admin | dans la console SQL : `update users set role='admin' where email='vous@exemple.fr';` |
+| Mot de passe oublié | `docker exec plan-formation-app node server/mot-de-passe.js lui@exemple.fr` — affiche un mot de passe provisoire à transmettre |
+| Sauvegarde immédiate | `/opt/plan-de-formation/sauvegarder.sh` |
+| Restaurer une sauvegarde | `gunzip -c /opt/plan-de-formation/sauvegardes/FICHIER.sql.gz \| docker exec -i plan-formation-db psql -U plandeformation plandeformation` |
+
+> ℹ️ Le serveur n'envoie aucun e-mail : il n'y a donc pas de lien « mot de passe oublié » dans l'application.
+> C'est la commande ci-dessus qui dépanne.
+
+> 💾 Les sauvegardes sont **sur le même VPS** que la base. Pensez à en copier une ailleurs de temps en temps :
+> `scp root@72.62.250.136:/opt/plan-de-formation/sauvegardes/plan_*.sql.gz .`
+
+---
+
+## Réinstaller de zéro (autre VPS)
+
+Il faut Docker et un Traefik sur un réseau `dokploy-network` (ce que fait l'installation de Dokploy).
+
+```bash
+mkdir -p /opt/plan-de-formation/src      # puis y copier les fichiers (./deployer.sh le fait)
+cd /opt/plan-de-formation/src
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env && chmod 600 .env
+docker compose up -d --build
+```
+
+Les tables sont créées toutes seules au premier démarrage (`server/schema.sql`).

@@ -3,8 +3,10 @@
   "configurations": [
     {
       "name": "plan-de-formation",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8765"],
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "server/dev.js"
+      ],
       "port": 8765
     }
   ]

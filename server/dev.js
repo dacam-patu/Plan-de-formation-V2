@@ -8,13 +8,14 @@ const http = require('http');
 const path = require('path');
 const { PGlite } = require('@electric-sql/pglite');
 const { createApp } = require('./app.js');
+const { envoyer } = require('./courriel.js');
 
 const PORT = Number(process.env.PORT) || 8765;
 
 (async () => {
   const db = new PGlite(path.join(__dirname, '.dev-data'));
   await db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
-  const app = createApp({ query: (sql, params) => db.query(sql, params), staticDir: path.join(__dirname, '..') });
+  const app = createApp({ query: (sql, params) => db.query(sql, params), staticDir: path.join(__dirname, '..'), sendMail: envoyer });
   http.createServer(app).listen(PORT, '127.0.0.1', () =>
     console.log(`Plan de formation (essai local) : http://localhost:${PORT}`));
 })();

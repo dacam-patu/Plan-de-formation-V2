@@ -51,3 +51,21 @@ create table if not exists app_settings (
   updated_at timestamptz not null default now()
 );
 insert into app_settings (id) values (1) on conflict (id) do nothing;
+
+-- Messagerie : la boîte qui envoie les liens « mot de passe oublié ».
+-- Réglée par l'administrateur dans l'application (⋯ → Administration).
+alter table app_settings add column if not exists smtp_host text;
+alter table app_settings add column if not exists smtp_port int;
+alter table app_settings add column if not exists smtp_user text;
+alter table app_settings add column if not exists smtp_pass text;
+alter table app_settings add column if not exists site_url  text;   -- adresse publique, pour les liens des e-mails
+
+-- Liens de réinitialisation en cours de validité (1 heure). Comme pour les
+-- sessions, seule l'empreinte du jeton est stockée.
+create table if not exists password_resets (
+  token_hash text primary key,
+  user_id    uuid not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists password_resets_user_idx on password_resets(user_id);

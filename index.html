@@ -16,7 +16,7 @@
   <div class="auth-card">
     <img class="logo-lg-img" src="logo.png" alt="Lycée Professionnel Patu de Rosemont" style="display:block;max-width:300px;width:100%;height:auto;margin:0 auto 14px">
     <h2>Plan de formation</h2>
-    <div class="sub">Connectez-vous pour accéder à vos plans</div>
+    <div class="sub" id="authSub">Connectez-vous pour accéder à vos plans</div>
     <div class="auth-tabs">
       <button id="tabSignin" class="on">Connexion</button>
       <button id="tabSignup">Créer un compte</button>
@@ -24,10 +24,14 @@
     <div class="field" id="fldName" style="display:none">
       <input type="text" id="authName" placeholder="Nom complet (ex. M. CAMALON David)">
     </div>
-    <div class="field"><input type="email" id="authEmail" placeholder="Adresse e-mail" autocomplete="username"></div>
-    <div class="field"><input type="password" id="authPass" placeholder="Mot de passe" autocomplete="current-password"></div>
+    <div class="field" id="fldEmail"><input type="email" id="authEmail" placeholder="Adresse e-mail" autocomplete="username"></div>
+    <div class="field" id="fldPass"><input type="password" id="authPass" placeholder="Mot de passe" autocomplete="current-password"></div>
     <div class="auth-msg" id="authMsg"></div>
     <button class="primary" id="authSubmit">Se connecter</button>
+    <div class="auth-links">
+      <a href="#" id="authForgot" style="display:none">Mot de passe oublié ?</a>
+      <a href="#" id="authBack" style="display:none">← Retour à la connexion</a>
+    </div>
     <div class="auth-foot">Vos données sont stockées sur le serveur de l'établissement.</div>
   </div>
 </div>

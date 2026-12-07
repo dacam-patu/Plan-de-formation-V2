@@ -23,7 +23,8 @@ Plan de formation V2/
 │   ├── schema.sql            ←   les tables
 │   ├── dev.js                ←   essai sur son poste, sans installer PostgreSQL
 │   ├── migrer-depuis-supabase.js  ← reprise des données de l'ancienne base
-│   ├── mot-de-passe.js       ←   mot de passe oublié
+│   ├── courriel.js           ←   envoi des e-mails (lien « mot de passe oublié »)
+│   ├── mot-de-passe.js       ←   dépannage : mot de passe provisoire en ligne de commande
 │   └── test/                 ←   vérifications de l'API
 ├── Dockerfile, docker-compose.yml, .env.example   ← installation sur le VPS
 ├── deployer.sh               ← envoie une nouvelle version sur le VPS
@@ -96,11 +97,13 @@ Plan de formation V2/
 
 ### Comptes, partage et droits
 - **Connexion par e-mail / mot de passe**, deux rôles : *Professeur* et *Admin*.
+- **Mot de passe oublié** : un lien à usage unique, valable 1 heure, est envoyé par e-mail.
+  La boîte d'envoi se règle dans le panneau admin (rubrique *Messagerie*).
 - **⋯ (à côté du nom du plan) → Partage et droits** :
   - **Publier** : tous les comptes voient le plan, **en lecture seule** ;
   - **Co-éditeurs** : les personnes autorisées peuvent **modifier** le plan.
 - Un plan qu'un collègue vous a ouvert affiche le badge **👥 Partagé avec vous**.
-- **Panneau admin** (⋯ → *Administration*) : liste des comptes, changement de rôle, logo de l'établissement.
+- **Panneau admin** (⋯ → *Administration*) : liste des comptes, changement de rôle, logo de l'établissement, messagerie.
 - Sur une base neuve, **le premier compte créé est administrateur**.
 - Les droits sont appliqués **par le serveur** (`server/app.js`) : ils ne peuvent pas être contournés depuis le navigateur.
 
@@ -169,8 +172,8 @@ cd server && npm install && npm test   # l'API
 ## ⚙️ Détails techniques
 
 - **Page** : HTML + CSS + JavaScript « vanilla », aucun build, aucune librairie externe.
-- **Serveur** : Node.js sans framework, deux dépendances (`pg`, `bcryptjs`). Il sert la page et l'API `/api/…` sur la même adresse.
-- **Base** : PostgreSQL. Tables `users`, `sessions`, `plans` (le plan entier en `jsonb`), `plan_editors`, `app_settings`.
+- **Serveur** : Node.js sans framework, trois dépendances (`pg`, `bcryptjs`, `nodemailer`). Il sert la page et l'API `/api/…` sur la même adresse.
+- **Base** : PostgreSQL. Tables `users`, `sessions`, `password_resets`, `plans` (le plan entier en `jsonb`), `plan_editors`, `app_settings`.
 - **Comptes** : mots de passe hachés (bcrypt) ; session par cookie `HttpOnly` de 30 jours ; 10 essais de connexion ratés bloquent l'adresse un quart d'heure.
 - **Anti-écrasement** : `plans.updated_at` sert de numéro de version ; l'enregistrement n'aboutit que si la ligne porte encore la version lue au chargement.
 - **Cache de secours** : `localStorage`, clé `pdf_v2_cache` (vidée dès confirmation en base). Préférences dans `pdf_v2_prefs`.

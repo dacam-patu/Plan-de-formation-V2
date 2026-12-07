@@ -74,6 +74,22 @@ Le script recopie les comptes, les plans, les partages et le logo, puis affiche 
 **Les mots de passe sont conservés** : chacun se connecte comme avant, et les administrateurs le restent.
 Il peut être relancé sans risque (ce qui est déjà recopié est laissé tel quel).
 
+## Mot de passe oublié (e-mail)
+
+L'écran de connexion propose **« Mot de passe oublié ? »** : la personne saisit son adresse et reçoit un lien,
+valable 1 heure et utilisable une seule fois, pour choisir un nouveau mot de passe.
+
+Les e-mails partent de la boîte réglée dans l'application : **⋯ → Administration → Messagerie**
+(serveur, port, adresse, mot de passe de la boîte, et un bouton pour s'envoyer un e-mail d'essai).
+Elle est réglée sur la même boîte Hostinger que l'application `inventaire-melec`
+(`dacamalon@mypatuelec.cloud`, `smtp.hostinger.com`, port 465).
+
+- Si le mot de passe de cette boîte change chez Hostinger, il faut le ressaisir dans **Administration**
+  (et dans l'inventaire), sinon plus aucun lien ne part.
+- Tant que la messagerie n'est pas réglée, le lien « Mot de passe oublié ? » n'apparaît pas.
+- Les liens pointent vers l'adresse du site au moment où l'admin a enregistré la messagerie :
+  après un changement d'adresse, rouvrir Administration et cliquer **Enregistrer**.
+
 ## Comptes
 
 - Sur une base neuve, **le tout premier compte créé devient administrateur**.
@@ -89,12 +105,9 @@ Il peut être relancé sans risque (ce qui est déjà recopié est laissé tel q
 | Journaux | `docker logs -f plan-formation-app` |
 | Console SQL | `docker exec -it plan-formation-db psql -U plandeformation plandeformation` |
 | Redonner le rôle admin | dans la console SQL : `update users set role='admin' where email='vous@exemple.fr';` |
-| Mot de passe oublié | `docker exec plan-formation-app node server/mot-de-passe.js lui@exemple.fr` — affiche un mot de passe provisoire à transmettre |
+| Mot de passe oublié, si l'e-mail ne marche pas | `docker exec plan-formation-app node server/mot-de-passe.js lui@exemple.fr` — affiche un mot de passe provisoire à transmettre |
 | Sauvegarde immédiate | `/opt/plan-de-formation/sauvegarder.sh` |
 | Restaurer une sauvegarde | `gunzip -c /opt/plan-de-formation/sauvegardes/FICHIER.sql.gz \| docker exec -i plan-formation-db psql -U plandeformation plandeformation` |
-
-> ℹ️ Le serveur n'envoie aucun e-mail : il n'y a donc pas de lien « mot de passe oublié » dans l'application.
-> C'est la commande ci-dessus qui dépanne.
 
 > 💾 Les sauvegardes sont **sur le même VPS** que la base. Pensez à en copier une ailleurs de temps en temps :
 > `scp root@72.62.250.136:/opt/plan-de-formation/sauvegardes/plan_*.sql.gz .`

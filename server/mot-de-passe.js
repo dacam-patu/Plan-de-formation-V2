@@ -1,5 +1,6 @@
-/* Mot de passe oublié : donne un mot de passe provisoire à un compte.
-   (Le serveur n'envoie pas d'e-mail ; c'est l'administrateur du VPS qui dépanne.)
+/* Dépannage : donne un mot de passe provisoire à un compte, en ligne de commande.
+   La voie normale est le lien « Mot de passe oublié ? » de l'écran de connexion ;
+   ceci sert quand l'e-mail n'arrive pas ou que la messagerie n'est pas réglée.
 
      docker compose exec app node server/mot-de-passe.js prenom.nom@exemple.fr
 

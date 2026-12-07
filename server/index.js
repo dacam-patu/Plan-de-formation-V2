@@ -9,6 +9,7 @@ const http = require('http');
 const path = require('path');
 const { Pool } = require('pg');
 const { createApp } = require('./app.js');
+const { envoyer } = require('./courriel.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -31,7 +32,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const app = createApp({
     query: (sql, params) => pool.query(sql, params),
     staticDir: path.join(__dirname, '..'),
-    trustProxy: process.env.TRUST_PROXY === '1'
+    trustProxy: process.env.TRUST_PROXY === '1',
+    sendMail: envoyer
   });
   const server = http.createServer(app);
   server.listen(PORT, HOST, () => console.log(`Plan de formation : http://${HOST}:${PORT}`));

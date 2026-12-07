@@ -6,7 +6,7 @@
      - voir un plan     : propriétaire, co-éditeur, admin, ou plan publié
      - modifier un plan : propriétaire, co-éditeur, admin
      - supprimer / publier / gérer les co-éditeurs : propriétaire, admin
-     - rôles et logo    : admin
+     - rôles, logo et messagerie : admin
    `createApp` reçoit une fonction `query(sql, params)` : le vrai serveur lui
    passe PostgreSQL (index.js), les tests une base en mémoire.
    ============================================================================ */
@@ -18,6 +18,8 @@ const bcrypt = require('bcryptjs');
 
 const COOKIE = 'pdf_session';
 const SESSION_DAYS = 30;
+const RESET_MINUTES = 60;                  // durée de validité d'un lien « mot de passe oublié »
+const RESET_PAUSE_SECONDS = 120;           // délai minimal entre deux e-mails pour un même compte
 const MAX_BODY = 8 * 1024 * 1024;          // un plan complet pèse quelques centaines de Ko
 const MAX_LOGO = 700 * 1024;               // ~400 Ko d'image une fois encodée en base64
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,8 +45,21 @@ const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
 /* Sert à dépenser le même temps de calcul quand l'e-mail est inconnu. */
 const DUMMY_HASH = bcrypt.hashSync('x', 10);
 
-function createApp({ query, staticDir, trustProxy = false }) {
+/* `sendMail(config, {to, subject, text})` envoie un e-mail ; il est fourni par
+   courriel.js en production et remplacé par un faux dans les tests. */
+function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
   const q = async (sql, params) => (await query(sql, params)).rows;
+
+  /* ---- messagerie ---- */
+  async function mailConfig() {
+    const r = (await q(`select smtp_host as host, smtp_port as port, smtp_user as "user", smtp_pass as pass, site_url
+                         from app_settings where id = 1`))[0] || {};
+    return { ...r, ready: !!(sendMail && r.host && r.port && r.user && r.pass && r.site_url) };
+  }
+  function checkPassword(password) {
+    if (password.length < 8) throw new HttpError(400, 'Mot de passe trop court (8 caractères minimum).');
+    if (password.length > 200) throw new HttpError(400, 'Mot de passe trop long.');
+  }
 
   /* ---- limitation des essais de connexion : 10 échecs / 15 min par IP + e-mail ---- */
   const failures = new Map();
@@ -52,6 +67,14 @@ function createApp({ query, staticDir, trustProxy = false }) {
   function clientIp(req) {
     const fwd = trustProxy && req.headers['x-forwarded-for'];
     return fwd ? String(fwd).split(',')[0].trim() : (req.socket.remoteAddress || '');
+  }
+  /* Compteur générique : au plus `max` passages par quart d'heure pour une clé. */
+  function overLimit(key, max) {
+    const f = failures.get(key);
+    if (f && f.until > Date.now()) { f.count++; return f.count > max; }
+    if (failures.size > 10000) failures.clear();
+    failures.set(key, { count: 1, until: Date.now() + WINDOW });
+    return false;
   }
   function tooManyFailures(key) {
     const f = failures.get(key);
@@ -131,8 +154,7 @@ function createApp({ query, staticDir, trustProxy = false }) {
       const password = String(body.password || '');
       const fullName = String(body.full_name || '').trim().slice(0, 200) || email;
       if (!EMAIL.test(email) || email.length > 200) throw new HttpError(400, 'Adresse e-mail invalide.');
-      if (password.length < 8) throw new HttpError(400, 'Mot de passe trop court (8 caractères minimum).');
-      if (password.length > 200) throw new HttpError(400, 'Mot de passe trop long.');
+      checkPassword(password);
       const id = crypto.randomUUID();
       const hash = await bcrypt.hash(password, 10);
       let rows;
@@ -168,6 +190,59 @@ function createApp({ query, staticDir, trustProxy = false }) {
       if (token) await q(`delete from sessions where token_hash = $1`, [sha256(token)]);
       res.setHeader('Set-Cookie', cookieHeader(req, '', 0));
       return { ok: true };
+    }],
+
+    /* Mot de passe oublié : envoie un lien à usage unique. La réponse est la même
+       que l'adresse corresponde ou non à un compte, pour ne pas révéler qui est inscrit. */
+    ['POST', /^\/auth\/forgot$/, 'public', async ({ req, body }) => {
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!EMAIL.test(email)) throw new HttpError(400, 'Adresse e-mail invalide.');
+      const cfg = await mailConfig();
+      if (!cfg.ready) throw new HttpError(503, "L'envoi d'e-mails n'est pas configuré : adressez-vous à l'administrateur.");
+      if (overLimit('oubli|' + clientIp(req), 5)) throw new HttpError(429, 'Trop de demandes. Réessayez dans un quart d\'heure.');
+      const u = (await q(`select id, full_name from users where email = $1`, [email]))[0];
+      if (u) {
+        await q(`delete from password_resets where expires_at < now()`);
+        const recent = await q(
+          `select 1 from password_resets where user_id = $1 and created_at > now() - make_interval(secs => $2)`,
+          [u.id, RESET_PAUSE_SECONDS]);
+        if (!recent[0]) {
+          const token = crypto.randomBytes(32).toString('base64url');
+          await q(`insert into password_resets (token_hash, user_id, expires_at)
+                   values ($1, $2, now() + make_interval(mins => $3))`, [sha256(token), u.id, RESET_MINUTES]);
+          const lien = cfg.site_url.replace(/\/+$/, '') + '/?reset=' + token;
+          /* Envoi non attendu : la durée de la réponse ne doit pas trahir l'existence du compte. */
+          sendMail(cfg, {
+            to: email,
+            subject: 'Plan de formation — nouveau mot de passe',
+            text: 'Bonjour' + (u.full_name ? ' ' + u.full_name : '') + ',\n\n' +
+              'Vous avez demandé à changer votre mot de passe sur Plan de formation.\n' +
+              'Ouvrez ce lien pour en choisir un nouveau (valable ' + RESET_MINUTES + ' minutes, utilisable une seule fois) :\n\n' +
+              lien + '\n\n' +
+              "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre mot de passe reste inchangé.\n"
+          }).catch(err => console.error('Envoi du lien de réinitialisation impossible :', err.message));
+        }
+      }
+      return { ok: true };
+    }],
+
+    /* Choix du nouveau mot de passe, avec le jeton reçu par e-mail. */
+    ['POST', /^\/auth\/reset$/, 'public', async ({ req, res, body }) => {
+      const token = String(body.token || '');
+      const password = String(body.password || '');
+      if (overLimit('reset|' + clientIp(req), 20)) throw new HttpError(429, 'Trop de tentatives. Réessayez dans un quart d\'heure.');
+      checkPassword(password);
+      const hash = await bcrypt.hash(password, 10);
+      /* Le jeton est consommé dans la même requête que sa vérification : il ne peut servir qu'une fois. */
+      const used = await q(
+        `delete from password_resets where token_hash = $1 and expires_at > now() returning user_id`, [sha256(token)]);
+      if (!used[0]) throw new HttpError(400, 'Ce lien n\'est plus valable. Refaites une demande « Mot de passe oublié ».');
+      const id = used[0].user_id;
+      const rows = await q(`update users set password_hash = $2 where id = $1 returning id, email, full_name, role`, [id, hash]);
+      await q(`delete from password_resets where user_id = $1`, [id]);
+      await q(`delete from sessions where user_id = $1`, [id]);          // ferme les sessions ouvertes ailleurs
+      await openSession(req, res, id);
+      return { user: rows[0] };
     }],
 
     /* 200 même sans session : c'est la question posée au démarrage de l'appli. */
@@ -286,8 +361,46 @@ function createApp({ query, staticDir, trustProxy = false }) {
 
     /* ---- réglages ---- */
     /* Lecture publique : le logo s'affiche sur l'écran de connexion. */
-    ['GET', /^\/settings$/, 'public', async () =>
-      (await q(`select logo from app_settings where id = 1`))[0] || { logo: null }],
+    /* `reset` dit à l'écran de connexion s'il peut proposer « Mot de passe oublié ». */
+    ['GET', /^\/settings$/, 'public', async () => ({
+      logo: ((await q(`select logo from app_settings where id = 1`))[0] || {}).logo || null,
+      reset: (await mailConfig()).ready
+    })],
+
+    /* Messagerie. Le mot de passe de la boîte ne ressort jamais du serveur. */
+    ['GET', /^\/settings\/mail$/, 'admin', async () => {
+      const c = await mailConfig();
+      return { host: c.host || '', port: c.port || 465, user: c.user || '', has_pass: !!c.pass, site_url: c.site_url || '', ready: c.ready };
+    }],
+
+    ['PUT', /^\/settings\/mail$/, 'admin', async ({ body }) => {
+      const host = String(body.host || '').trim(), user = String(body.user || '').trim();
+      const port = Number(body.port), siteUrl = String(body.site_url || '').trim().replace(/\/+$/, '');
+      const pass = body.pass == null ? '' : String(body.pass);
+      if (!/^[a-z0-9.-]{3,200}$/i.test(host)) throw new HttpError(400, 'Nom du serveur de messagerie invalide.');
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, 'Port invalide.');
+      if (!EMAIL.test(user)) throw new HttpError(400, "L'identifiant doit être l'adresse e-mail de la boîte.");
+      if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(siteUrl)) throw new HttpError(400, 'Adresse du site invalide.');
+      if (pass.length > 500) throw new HttpError(400, 'Mot de passe trop long.');
+      /* Mot de passe laissé vide = on garde celui qui est enregistré. */
+      await q(`update app_settings set smtp_host = $1, smtp_port = $2, smtp_user = $3, site_url = $4,
+                      smtp_pass = case when $5 = '' then smtp_pass else $5 end, updated_at = now() where id = 1`,
+        [host, port, user, siteUrl, pass]);
+      return { ok: true, ready: (await mailConfig()).ready };
+    }],
+
+    /* Envoie un e-mail d'essai à l'administrateur, et lui rapporte l'erreur éventuelle. */
+    ['POST', /^\/settings\/mail\/test$/, 'admin', async ({ me }) => {
+      const cfg = await mailConfig();
+      if (!cfg.ready) throw new HttpError(400, "Messagerie incomplète : renseignez le serveur, l'adresse et le mot de passe, puis enregistrez.");
+      try {
+        await sendMail(cfg, {
+          to: me.email, subject: 'Plan de formation — e-mail d\'essai',
+          text: 'La messagerie de Plan de formation fonctionne.\nLes liens « Mot de passe oublié » partiront de cette boîte.\n'
+        });
+      } catch (err) { throw new HttpError(502, "L'envoi a échoué : " + (err.friendly || err.message)); }
+      return { ok: true, to: me.email };
+    }],
 
     ['PUT', /^\/settings\/logo$/, 'admin', async ({ body }) => {
       const logo = body.logo == null ? null : String(body.logo);

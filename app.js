@@ -1153,6 +1153,8 @@ function openAdminPanel(){
       hint.textContent="Image ≤ ~400 Ko. Visible par tous à la connexion (rechargez la page pour l'actualiser)."; logoBox.appendChild(hint);
       body.appendChild(logoBox);
       const sepA=document.createElement("div"); sepA.style.cssText="height:1px;background:var(--line);margin:0 0 14px"; body.appendChild(sepA);
+      body.appendChild(buildMailSettings());
+      const sepB=document.createElement("div"); sepB.style.cssText="height:1px;background:var(--line);margin:16px 0 14px"; body.appendChild(sepB);
       const info=document.createElement("div"); info.className="hint"; info.style.margin="0 0 10px";
       info.textContent=data.length+" compte(s). Choisissez le rôle de chacun :"; body.appendChild(info);
       const list=document.createElement("div"); list.className="list";
@@ -1180,6 +1182,59 @@ function openAdminPanel(){
   });
 }
 
+/* ---- Messagerie : la boîte qui envoie les liens « mot de passe oublié » (admin) ----
+   Le mot de passe de la boîte ne revient jamais du serveur : le champ reste vide,
+   et le laisser vide en enregistrant conserve celui qui est en place. */
+function buildMailSettings(){
+  const box=document.createElement("div"); box.className="field";
+  box.innerHTML='<label>Messagerie — liens « Mot de passe oublié »</label>';
+  const state=document.createElement("div"); state.className="hint"; state.style.marginBottom="8px"; state.textContent="Chargement…";
+  const grid=document.createElement("div"); grid.style.cssText="display:grid;grid-template-columns:1fr 90px;gap:8px";
+  const mkIn=(type,ph)=>{ const i=document.createElement("input"); i.type=type; i.placeholder=ph; return i; };
+  const host=mkIn("text","Serveur d'envoi (ex. smtp.hostinger.com)"), port=mkIn("number","Port");
+  const user=mkIn("email","Adresse e-mail de la boîte"), pass=mkIn("password","Mot de passe de la boîte");
+  user.style.gridColumn=pass.style.gridColumn="1 / -1"; user.autocomplete="off"; pass.autocomplete="new-password";
+  grid.append(host,port,user,pass);
+  const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px";
+  const bSave=document.createElement("button"); bSave.className="primary"; bSave.textContent="Enregistrer";
+  const bTest=document.createElement("button"); bTest.textContent="✉️ M'envoyer un e-mail d'essai";
+  row.append(bSave,bTest);
+  const hint=document.createElement("div"); hint.className="hint"; hint.style.marginTop="6px";
+  hint.textContent="Port 465 en général (587 sinon). Les liens envoyés pointeront vers l'adresse actuelle du site.";
+  box.append(state,grid,row,hint);
+
+  const paint=c=>{
+    state.textContent = c.ready ? "✅ Activée : « Mot de passe oublié ? » est proposé sur l'écran de connexion."
+                                : "⚪ Non réglée : « Mot de passe oublié ? » n'est pas proposé.";
+    pass.placeholder = c.has_pass ? "Mot de passe de la boîte (inchangé si laissé vide)" : "Mot de passe de la boîte";
+    bTest.disabled = !c.ready;
+  };
+  (async()=>{
+    const {data,error}=await api("GET","/settings/mail");
+    if(error){ state.textContent="Erreur : "+error.message; return; }
+    host.value=data.host||"smtp.hostinger.com"; port.value=data.port||465; user.value=data.user||"";
+    paint(data);
+  })();
+  bSave.onclick=async()=>{
+    bSave.disabled=true;
+    const {data,error}=await api("PUT","/settings/mail",{host:host.value.trim(), port:Number(port.value), user:user.value.trim(),
+                                                         pass:pass.value, site_url:location.origin});
+    bSave.disabled=false;
+    if(error){ toast("Échec : "+error.message); return; }
+    const had=pass.value!=="" || /inchangé/.test(pass.placeholder);
+    pass.value=""; paint({ready:data.ready, has_pass:had});
+    resetAvailable=!!data.ready;
+    toast(data.ready ? "Messagerie enregistrée ✓ — envoyez-vous un e-mail d'essai" : "Enregistré, mais incomplet : il manque le mot de passe de la boîte");
+  };
+  bTest.onclick=async()=>{
+    bTest.disabled=true; const old=bTest.textContent; bTest.textContent="Envoi en cours…";
+    const {data,error}=await api("POST","/settings/mail/test");
+    bTest.disabled=false; bTest.textContent=old;
+    toast(error ? error.message : "E-mail d'essai envoyé à "+data.to+" ✓");
+  };
+  return box;
+}
+
 /* ---- Logo partagé (écran de connexion), géré par l'admin ---- */
 function applyLogo(src){ if(!src) return;
   const el=document.querySelector('#authScreen .logo-lg-img'); if(el) el.src=src;
@@ -1188,7 +1243,9 @@ function applyLogo(src){ if(!src) return;
 /* recopie le logo par défaut (intégré dans l'écran de connexion) vers la barre du haut */
 function initBrandLogo(){ const def=document.querySelector('#authScreen .logo-lg-img'); const tb=$("#brandLogo"); if(def&&tb&&!tb.src) tb.src=def.src; }
 async function loadSharedLogo(){
-  const {data}=await api('GET','/settings'); if(data&&data.logo) applyLogo(data.logo);
+  const {data}=await api('GET','/settings'); if(!data) return;
+  if(data.logo) applyLogo(data.logo);
+  resetAvailable=!!data.reset; paintForgotLink();
 }
 function pickLogo(){
   if(!me||me.role!=='admin'){ toast("Réservé aux administrateurs."); return; }
@@ -2280,7 +2337,15 @@ function resetSeed(){
 /* =========================================================================
    AUTH — écran de connexion / inscription
    ========================================================================= */
-let authMode="signin";
+let authMode="signin";          // signin | signup | forgot (demander un lien) | reset (choisir le nouveau mot de passe)
+let resetToken=null;            // jeton reçu par e-mail, lu dans l'adresse (?reset=…)
+let resetAvailable=false;       // la messagerie du serveur est-elle réglée ?
+const AUTH_TEXT={
+  signin:{sub:"Connectez-vous pour accéder à vos plans", btn:"Se connecter"},
+  signup:{sub:"Créez votre compte pour accéder à vos plans", btn:"Créer mon compte"},
+  forgot:{sub:"Indiquez votre adresse : vous recevrez un lien pour choisir un nouveau mot de passe", btn:"Recevoir le lien par e-mail"},
+  reset: {sub:"Choisissez votre nouveau mot de passe", btn:"Changer mon mot de passe"}
+};
 function showAuth(){ $("#authScreen").classList.add("show"); $("#app").style.display="none"; }
 function hideAuth(){ $("#authScreen").classList.remove("show"); $("#app").style.display=""; }
 function setAuthMsg(txt, ok){ const m=$("#authMsg"); m.textContent=txt||""; m.className="auth-msg"+(txt?(ok?" ok":" err"):""); }
@@ -2288,15 +2353,27 @@ function setAuthMode(mode){
   authMode=mode;
   $("#tabSignin").classList.toggle("on", mode==="signin");
   $("#tabSignup").classList.toggle("on", mode==="signup");
-  $("#fldName").style.display = mode==="signup" ? "" : "none";
-  $("#authSubmit").textContent = mode==="signup" ? "Créer mon compte" : "Se connecter";
-  $("#authPass").autocomplete = mode==="signup" ? "new-password" : "current-password";
+  const tabs = mode==="signin" || mode==="signup";
+  document.querySelector("#authScreen .auth-tabs").style.display = tabs ? "" : "none";
+  $("#fldName").style.display  = mode==="signup" ? "" : "none";
+  $("#fldEmail").style.display = mode==="reset"  ? "none" : "";
+  $("#fldPass").style.display  = mode==="forgot" ? "none" : "";
+  $("#authSub").textContent    = AUTH_TEXT[mode].sub;
+  $("#authSubmit").textContent = AUTH_TEXT[mode].btn;
+  $("#authPass").placeholder   = mode==="reset" ? "Nouveau mot de passe (8 caractères minimum)" : "Mot de passe";
+  $("#authPass").autocomplete  = mode==="signin" ? "current-password" : "new-password";
+  $("#authBack").style.display = tabs ? "none" : "";
+  paintForgotLink();
   setAuthMsg("");
 }
+/* « Mot de passe oublié ? » n'est proposé que si le serveur sait envoyer des e-mails. */
+function paintForgotLink(){ $("#authForgot").style.display = (authMode==="signin" && resetAvailable) ? "" : "none"; }
 function wireAuth(){
   $("#tabSignin").onclick=()=>setAuthMode("signin");
   $("#tabSignup").onclick=()=>setAuthMode("signup");
   $("#authSubmit").onclick=doAuth;
+  $("#authForgot").onclick=e=>{ e.preventDefault(); setAuthMode("forgot"); };
+  $("#authBack").onclick=e=>{ e.preventDefault(); resetToken=null; setAuthMode("signin"); };
   $("#authScreen").addEventListener("keydown",e=>{ if(e.key==="Enter") doAuth(); });
   $("#btnLogout").onclick=async()=>{
     await flushSaves();                       // ne pas partir avec des modifications en attente
@@ -2307,13 +2384,23 @@ function wireAuth(){
 }
 async function doAuth(){
   const email=$("#authEmail").value.trim(), pass=$("#authPass").value;
-  if(!email||!pass){ setAuthMsg("Renseignez e-mail et mot de passe."); return; }
+  if(authMode==="forgot"){ if(!email){ setAuthMsg("Renseignez votre adresse e-mail."); return; } }
+  else if(authMode==="reset"){ if(!pass){ setAuthMsg("Choisissez un nouveau mot de passe."); return; } }
+  else if(!email||!pass){ setAuthMsg("Renseignez e-mail et mot de passe."); return; }
   $("#authSubmit").disabled=true; setAuthMsg("Veuillez patienter…", true);
-  const r = authMode==="signup"
-    ? await api('POST','/auth/signup',{email, password:pass, full_name:$("#authName").value.trim()||email})
-    : await api('POST','/auth/login',{email, password:pass});
+  const r = authMode==="signup" ? await api('POST','/auth/signup',{email, password:pass, full_name:$("#authName").value.trim()||email})
+          : authMode==="forgot" ? await api('POST','/auth/forgot',{email})
+          : authMode==="reset"  ? await api('POST','/auth/reset',{token:resetToken, password:pass})
+          :                       await api('POST','/auth/login',{email, password:pass});
   $("#authSubmit").disabled=false;
   if(r.error){ setAuthMsg(r.error.message.charAt(0).toUpperCase()+r.error.message.slice(1)); return; }
+  if(authMode==="forgot"){
+    /* Même message que l'adresse soit connue ou non : le serveur ne dit pas qui est inscrit. */
+    setAuthMode("signin");
+    setAuthMsg("Si un compte existe avec cette adresse, un e-mail vient de lui être envoyé. Le lien est valable 1 heure (pensez au dossier des indésirables).", true);
+    return;
+  }
+  resetToken=null;
   setAuthMsg(""); $("#authPass").value="";
   await afterLogin(r.data.user);
 }
@@ -2398,6 +2485,17 @@ async function boot(){
   setAuthMode("signin");
   initBrandLogo();    // logo par défaut dans la barre du haut
   loadSharedLogo();   // logo partagé (lecture publique) → connexion + barre du haut
+  /* Arrivée par le lien d'un e-mail « mot de passe oublié » : on retire le jeton
+     de la barre d'adresse (il ne doit pas rester dans l'historique) et on
+     propose directement de choisir le nouveau mot de passe. */
+  if(typeof location!=="undefined"){
+    const t=new URLSearchParams(location.search).get("reset");
+    if(t){
+      resetToken=t;
+      try{ history.replaceState(null,"",location.pathname); }catch(e){}
+      setAuthMode("reset"); showAuth(); return;
+    }
+  }
   const r=await api('GET','/me');              // une session est-elle déjà ouverte dans ce navigateur ?
   if(r.data && r.data.user) await afterLogin(r.data.user);
   else { showAuth(); if(r.error) setAuthMsg("Impossible de contacter le serveur : "+r.error.message); }

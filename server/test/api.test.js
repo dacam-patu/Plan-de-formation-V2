@@ -35,7 +35,10 @@ function client(base) {
 (async () => {
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8'));
-  const app = createApp({ query: (sql, params) => db.query(sql, params), staticDir: path.join(__dirname, '..', '..') });
+  const mails = [];                                    // fausse messagerie : on garde les e-mails « envoyés »
+  let mailDown = false;
+  const sendMail = async (cfg, m) => { if (mailDown) { const e = new Error('boom'); e.friendly = 'la boîte a refusé le mot de passe.'; throw e; } mails.push(Object.assign({ cfg }, m)); };
+  const app = createApp({ query: (sql, params) => db.query(sql, params), staticDir: path.join(__dirname, '..', '..'), sendMail });
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -157,7 +160,65 @@ function client(base) {
   r = await bob('PUT', '/api/settings/logo', { logo: 'javascript:alert(1)' });
   check('un logo qui n est pas une image est refuse (400)', r.status === 400, r);
 
-  console.log('\n[6] Protections');
+  console.log('\n[6] Mot de passe oublie');
+  const tick = () => new Promise(r => setTimeout(r, 30));
+  r = await client(base)('GET', '/api/settings');
+  check('messagerie non reglee : l ecran de connexion ne propose pas le lien', r.data.reset === false, r);
+  r = await anon('POST', '/api/auth/forgot', { email: 'carol@ex.fr' });
+  check('... et une demande est refusee clairement (503)', r.status === 503, r);
+  const cfgMail = { host: 'smtp.exemple.fr', port: 465, user: 'envoi@exemple.fr', pass: 'secret-de-la-boite', site_url: 'https://plan.exemple.fr/' };
+  r = await carol('PUT', '/api/settings/mail', cfgMail);
+  check('un professeur ne peut pas regler la messagerie (403)', r.status === 403, r);
+  r = await carol('GET', '/api/settings/mail');
+  check('... ni la lire (403)', r.status === 403, r);
+  r = await bob('PUT', '/api/settings/mail', Object.assign({}, cfgMail, { site_url: 'javascript:alert(1)' }));
+  check('une adresse de site farfelue est refusee (400)', r.status === 400, r);
+  r = await bob('PUT', '/api/settings/mail', cfgMail);
+  check('l admin regle la messagerie', r.status === 200 && r.data.ready === true, r);
+  r = await bob('GET', '/api/settings/mail');
+  check('le mot de passe de la boite ne ressort jamais', r.data.has_pass === true && !JSON.stringify(r.data).includes('secret-de-la-boite') && r.data.site_url === 'https://plan.exemple.fr', r);
+  r = await bob('PUT', '/api/settings/mail', Object.assign({}, cfgMail, { pass: '', port: 587 }));
+  r = await bob('GET', '/api/settings/mail');
+  check('mot de passe laisse vide = conserve', r.data.ready === true && r.data.port === 587, r);
+  r = await client(base)('GET', '/api/settings');
+  check('le lien est maintenant propose, sans rien reveler de la boite', r.data.reset === true && Object.keys(r.data).sort().join() === 'logo,reset', r);
+  r = await bob('POST', '/api/settings/mail/test');
+  check('e-mail d essai envoye a l admin', r.status === 200 && mails.length === 1 && mails[0].to === 'bob@ex.fr' && mails[0].cfg.pass === 'secret-de-la-boite', [r, mails]);
+  mailDown = true; r = await bob('POST', '/api/settings/mail/test'); mailDown = false;
+  check('un echec d envoi est rapporte en clair (502)', r.status === 502 && /refusé le mot de passe/.test(r.data.error), r);
+  mails.length = 0;
+  r = await anon('POST', '/api/auth/forgot', { email: 'inconnu@ex.fr' }); await tick();
+  check('adresse inconnue : meme reponse, aucun e-mail', r.status === 200 && r.data.ok === true && mails.length === 0, [r, mails]);
+  r = await anon('POST', '/api/auth/forgot', { email: 'Carol@ex.fr' }); await tick();
+  check('adresse connue : un e-mail part vers elle', r.status === 200 && mails.length === 1 && mails[0].to === 'carol@ex.fr', [r, mails]);
+  const lien = (/https:\/\/plan\.exemple\.fr\/\?reset=([\w-]+)/.exec(mails[0] ? mails[0].text : '') || [])[1];
+  check('l e-mail contient un lien vers le site regle', !!lien && lien.length >= 40, mails[0] && mails[0].text);
+  const stored = (await db.query('select token_hash from password_resets')).rows;
+  check('seule l empreinte du jeton est en base', stored.length === 1 && stored[0].token_hash !== lien, stored);
+  r = await anon('POST', '/api/auth/forgot', { email: 'carol@ex.fr' }); await tick();
+  check('seconde demande aussitot : pas de second e-mail', r.status === 200 && mails.length === 1, mails.length);
+  r = await anon('POST', '/api/auth/reset', { token: 'jeton-invente', password: 'nouveaumotdepasse' });
+  check('jeton invente : refuse (400)', r.status === 400, r);
+  r = await anon('POST', '/api/auth/reset', { token: lien, password: 'court' });
+  check('nouveau mot de passe trop court : refuse (400)', r.status === 400, r);
+  const neuf = client(base);
+  r = await neuf('POST', '/api/auth/reset', { token: lien, password: 'nouveaumotdepasse' });
+  check('... sans avoir consomme le lien, qui fonctionne ensuite', r.status === 200 && r.data.user.email === 'carol@ex.fr', r);
+  r = await neuf('GET', '/api/me');
+  check('la personne est connectee dans la foulee', r.data.user && r.data.user.id === C, r);
+  r = await carol('GET', '/api/plans');
+  check('ses anciennes sessions sont fermees', r.status === 401, r);
+  r = await client(base)('POST', '/api/auth/login', { email: 'carol@ex.fr', password: 'motdepasse3' });
+  check('l ancien mot de passe ne marche plus', r.status === 401, r);
+  r = await carol('POST', '/api/auth/login', { email: 'carol@ex.fr', password: 'nouveaumotdepasse' });
+  check('le nouveau fonctionne', r.status === 200, r);
+  r = await anon('POST', '/api/auth/reset', { token: lien, password: 'encoreunautre1' });
+  check('le lien ne sert qu une fois (400)', r.status === 400, r);
+  await db.query("insert into password_resets (token_hash, user_id, created_at, expires_at) values (encode(sha256('perime'::bytea), 'hex'), $1, now() - interval '2 hours', now() - interval '1 hour')", [C]);
+  r = await anon('POST', '/api/auth/reset', { token: 'perime', password: 'encoreunautre1' });
+  check('un lien perime est refuse (400)', r.status === 400, r);
+
+  console.log('\n[7] Protections');
   r = await bob('POST', '/api/plans', plan('x', { id: P2 }), { Origin: 'https://ailleurs.example' });
   check('une ecriture venue d un autre site est refusee (403)', r.status === 403, r);
   for (const f of ['/', '/app.js', '/app.css', '/seed.js', '/logo.png']) {

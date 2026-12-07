@@ -37,17 +37,18 @@ Traefik lit ses routes dans `/etc/dokploy/traefik/dynamic/`. Celle de l'applicat
 `/etc/dokploy/traefik/dynamic/plan-formation.yml` : elle envoie `plan2.mypatuelec.cloud`
 vers `http://plan-formation-app:3000`.
 
-L'ancienne version (Supabase) existe encore dans Dokploy, sous le nom `plan-de-formation-2v`, avec sa
-propre route vers la même adresse. La ligne `priority: 1000` du fichier fait passer la nouvelle devant.
+L'ancienne version (Supabase), qui était une application Dokploy nommée `plan-de-formation-2v`, a été
+supprimée le 7 décembre 2026 après la reprise des données. Son code reste dans l'historique Git
+(commit `69a3147`). Les lignes `priority: 1000` du fichier datent de la période où les deux versions
+coexistaient ; elles sont devenues inutiles mais ne gênent pas.
 
-- **Revenir à l'ancienne version** : supprimer `plan-formation.yml` (effet immédiat).
-- **Faire le ménage, une fois la nouvelle version adoptée** : supprimer l'application
-  `plan-de-formation-2v` dans Dokploy. Les lignes `priority` deviennent alors inutiles (mais ne gênent pas).
 - **Changer d'adresse** : remplacer le domaine aux deux endroits du fichier. Le nouveau domaine doit
   d'abord pointer sur le VPS (enregistrement DNS de type **A** vers `72.62.250.136`) ; Traefik demande
   le certificat HTTPS tout seul à la première visite.
 
-## Reprendre les données de Supabase
+## Reprendre les données de Supabase (fait le 7 décembre 2026)
+
+> Cette section est gardée pour mémoire : la reprise a été faite (1 compte, 3 plans, le logo).
 
 À faire **le plus tôt possible** : tant que ce n'est pas fait, personne ne retrouve ses plans.
 Si quelqu'un a déjà recréé son compte sur la nouvelle base (même e-mail), ce compte est gardé avec son

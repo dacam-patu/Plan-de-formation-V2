@@ -135,6 +135,7 @@ select:focus,input:focus,textarea:focus{outline:2px solid var(--brand-soft);bord
 .band .bt{writing-mode:vertical-rl;transform:rotate(180deg);white-space:normal;max-height:100%}
 
 /* professeurs */
+.act .actimg{display:block;max-width:100%;max-height:170px;object-fit:contain;margin-top:5px;border-radius:6px;background:#fff}
 .act .teachers{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px}
 .tpill{font-size:10px;font-weight:800;line-height:1;padding:2px 5px;border-radius:5px;color:#fff;letter-spacing:.02em;white-space:nowrap}
 /* badges codes compétences (C) et tâches (T) sur les activités */

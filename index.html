@@ -7,7 +7,7 @@
 <!-- « ?v=3 » : nouvelle adresse pour ces fichiers, afin qu aucun navigateur ne réutilise ceux de
      l ancienne version (Supabase) restés dans son cache. Inutile d y toucher aux mises à jour suivantes :
      le serveur demande désormais au navigateur de revérifier à chaque visite. -->
-<link rel="stylesheet" href="app.css?v=4">
+<link rel="stylesheet" href="app.css?v=5">
 </head>
 <body>
 
@@ -121,6 +121,15 @@
       <label>Contenu / activité</label>
       <textarea id="fText" placeholder="Décrivez l'activité, la séquence, la compétence…"></textarea>
     </div>
+    <div class="field" id="fImgField">
+      <label>Image (facultatif)</label>
+      <img id="fImgPreview" alt="" style="display:none;max-width:100%;max-height:150px;border-radius:8px;border:1px solid var(--line);margin-bottom:8px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" id="fImgPick">🖼️ Choisir une image…</button>
+        <button type="button" id="fImgDrop" class="danger" style="display:none">Retirer l'image</button>
+      </div>
+      <div class="hint" style="margin-top:6px">Photo, schéma ou logo affiché dans la case, sous le texte. L'image est réduite automatiquement.</div>
+    </div>
     <div class="row2">
       <div class="field"><label>Semaine de début</label><select id="fStart"></select></div>
       <div class="field"><label>Semaine de fin</label><select id="fEnd"></select></div>
@@ -165,7 +174,7 @@
 <div id="printArea"></div>
 
 <!-- Données + application (fichiers séparés) -->
-<script src="seed.js?v=4" charset="UTF-8"></script>
-<script src="app.js?v=4" charset="UTF-8"></script>
+<script src="seed.js?v=5" charset="UTF-8"></script>
+<script src="app.js?v=5" charset="UTF-8"></script>
 </body>
 </html>

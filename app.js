@@ -564,6 +564,7 @@ function renderGrid(){
       if(a.size) el.style.fontSize=a.size+"px";
       el.textContent=a.text;
       el.title=a.text;
+      if(imgSrc(a.img)){ const im=document.createElement("img"); im.className="actimg"; im.alt=""; im.src=imgSrc(a.img); im.draggable=false; el.appendChild(im); }
       // pastilles professeurs
       if(a.teachers&&a.teachers.length){
         const tb=document.createElement("div"); tb.className="teachers";
@@ -1527,6 +1528,42 @@ function openBandEditor(index){
   $("#fDelete").style.display = index!=null?"":"none";
   showDrawer();
 }
+/* Image d'une case (a.img) : choisie dans le panneau, réduite avant d'être rangée
+   dans le plan pour qu'il reste léger à enregistrer. Réservée aux activités. */
+const IMG_MAX_SIDE=700, IMG_MAX_CHARS=160000;       // ≈ 120 Ko une fois encodée
+function buildImageField(draft){
+  const field=$("#fImgField"); if(!field) return;
+  field.style.display = (drawerCtx && drawerCtx.kind==="act") ? "" : "none";
+  const prev=$("#fImgPreview"), drop=$("#fImgDrop");
+  const paint=()=>{ const src=imgSrc(draft.img); prev.style.display=src?"block":"none"; if(src) prev.src=src; drop.style.display=src?"":"none"; };
+  $("#fImgPick").onclick=()=>pickImage(url=>{ draft.img=url; paint(); });
+  drop.onclick=()=>{ delete draft.img; paint(); };
+  paint();
+}
+function pickImage(use){
+  const inp=document.createElement("input"); inp.type="file"; inp.accept="image/png,image/jpeg,image/gif,image/webp";
+  inp.onchange=()=>{ const f=inp.files[0]; if(!f) return;
+    const rd=new FileReader();
+    rd.onerror=()=>toast("Image illisible.");
+    rd.onload=()=>{ const im=new Image();
+      im.onerror=()=>toast("Ce fichier n'est pas une image lisible.");
+      im.onload=()=>{ const url=shrinkImage(im); if(url) use(url); else toast("Image trop lourde, même réduite : choisissez-en une plus simple."); };
+      im.src=rd.result; };
+    rd.readAsDataURL(f); };
+  inp.click();
+}
+/* Réduit l'image (côté le plus long ≤ 700 px) en JPEG sur fond blanc, en baissant
+   la qualité jusqu'à tenir dans la limite ; rend "" si elle n'y tient pas. */
+function shrinkImage(im){
+  let side=IMG_MAX_SIDE;
+  for(let essai=0; essai<4; essai++, side=Math.round(side*0.75)){
+    const k=Math.min(1, side/Math.max(im.naturalWidth, im.naturalHeight));
+    const c=document.createElement("canvas"); c.width=Math.max(1,Math.round(im.naturalWidth*k)); c.height=Math.max(1,Math.round(im.naturalHeight*k));
+    const g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,c.width,c.height); g.drawImage(im,0,0,c.width,c.height);
+    for(const q of [0.85,0.7,0.55]){ const url=c.toDataURL("image/jpeg",q); if(url.length<=IMG_MAX_CHARS) return url; }
+  }
+  return "";
+}
 function fillRowSelect(sel){
   const box=$("#fRow"); box.parentElement.style.display="";
   box.innerHTML="";
@@ -1603,6 +1640,7 @@ function buildDrawer(draft,y){
       tc.appendChild(chip);
     });
   }
+  buildImageField(draft);
   // compétences & tâches (référentiel)
   buildCodesField(draft);
   // bibliothèque de blocs

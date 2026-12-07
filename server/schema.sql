@@ -66,6 +66,9 @@ alter table app_settings add column if not exists smtp_user text;
 alter table app_settings add column if not exists smtp_pass text;
 alter table app_settings add column if not exists site_url  text;   -- adresse publique, pour les liens des e-mails
 
+-- Plan ouvert par défaut à l'arrivée sur le site, choisi par un administrateur.
+alter table app_settings add column if not exists default_plan uuid references plans(id) on delete set null;
+
 -- Liens de réinitialisation en cours de validité (1 heure). Comme pour les
 -- sessions, seule l'empreinte du jeton est stockée.
 create table if not exists password_resets (

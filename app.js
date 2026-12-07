@@ -63,6 +63,7 @@ let filterTeacher = ""; // id du prof filtré ("" = tous)
    ======================================================================== */
 const PREF_KEY = "pdf_v2_prefs";
 let me=null, appWired=false;
+let defaultPlanId=null;      // plan sur lequel le site s'ouvre pour tous (réglage d'un admin)
 
 /* Appel au serveur (server/app.js). Ne lève jamais d'exception : renvoie
    toujours {data, error, status}, status 0 signifiant « serveur injoignable ».
@@ -126,7 +127,12 @@ async function cloudLoad(){
     seed.name=nomDuSeed();
     const id=createLocalPlan(seed); await savePlanCloud(id);
   }
-  DB.currentId=(pref.currentId&&DB.plans[pref.currentId])?pref.currentId:DB.order[0];
+  /* Plan d'ouverture : celui choisi par un admin pour tout le monde s'il est visible,
+     sinon le dernier consulté sur ce navigateur, sinon le premier de la liste. */
+  const st=await api('GET','/settings');
+  defaultPlanId=(st.data&&st.data.default_plan)||null;
+  DB.currentId=(defaultPlanId&&DB.plans[defaultPlanId])?defaultPlanId
+              :(pref.currentId&&DB.plans[pref.currentId])?pref.currentId:DB.order[0];
   plan=DB.plans[DB.currentId]||null;
   return true;
 }
@@ -2160,6 +2166,12 @@ function newBlankPlan(){
     foot.append(cancel,create);
   });
 }
+async function setDefaultPlan(id){
+  const {data,error}=await api('PUT','/settings/default-plan',{plan:id});
+  if(error){ toast("Échec : "+error.message); return; }
+  defaultPlanId=data.default_plan;
+  toast(id ? "Le site s'ouvrira désormais sur « "+plan.name+" » pour tout le monde" : "Le site s'ouvrira sur le dernier plan consulté");
+}
 function duplicatePlan(){
   if(!plan) return;
   const p=clone(plan); p.name=plan.name+" (copie)";
@@ -2494,6 +2506,10 @@ function wire(){
       items.push({label:"👥 Partage et droits…",fn:openShareManager});   // publication + co-éditeurs
       items.push({sep:true});
       items.push({label:"🗑 Supprimer ce plan",fn:deletePlan,danger:true});
+    }
+    if(plan && me && me.role==="admin" && !DB.meta[DB.currentId].isNew){     // plan d'ouverture du site, pour tous
+      const estDefaut=defaultPlanId===DB.currentId;
+      items.splice(3,0,{label: estDefaut ? "★ Ne plus ouvrir le site sur ce plan" : "☆ Ouvrir le site sur ce plan (pour tous)", fn:()=>setDefaultPlan(estDefaut?null:DB.currentId)});
     }
     openMenu(items,e.currentTarget);};
   $("#btnExport").onclick=e=>{e.stopPropagation();openMenu([

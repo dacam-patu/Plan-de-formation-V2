@@ -215,7 +215,7 @@ function client(base) {
   r = await bob('GET', '/api/settings/mail');
   check('mot de passe laisse vide = conserve', r.data.ready === true && r.data.port === 587, r);
   r = await client(base)('GET', '/api/settings');
-  check('le lien est maintenant propose, sans rien reveler de la boite', r.data.reset === true && Object.keys(r.data).sort().join() === 'logo,reset', r);
+  check('le lien est maintenant propose, sans rien reveler de la boite', r.data.reset === true && Object.keys(r.data).sort().join() === 'default_plan,logo,reset', r);
   r = await bob('POST', '/api/settings/mail/test');
   check('e-mail d essai envoye a l admin', r.status === 200 && mails.length === 1 && mails[0].to === 'bob@ex.fr' && mails[0].cfg.pass === 'secret-de-la-boite', [r, mails]);
   mailDown = true; r = await bob('POST', '/api/settings/mail/test'); mailDown = false;
@@ -251,6 +251,23 @@ function client(base) {
   await db.query("insert into password_resets (token_hash, user_id, created_at, expires_at) values (encode(sha256('perime'::bytea), 'hex'), $1, now() - interval '2 hours', now() - interval '1 hour')", [C]);
   r = await anon('POST', '/api/auth/reset', { token: 'perime', password: 'encoreunautre1' });
   check('un lien perime est refuse (400)', r.status === 400, r);
+
+  console.log('\n[6 bis] Plan ouvert par defaut');
+  const PD = '77777777-7777-4777-8777-777777777777';
+  const chef = (await alice('GET', '/api/me')).data.user.role === 'admin' ? alice : bob;   // l admin du moment
+  const autre = chef === alice ? carol : carol;
+  await chef('POST', '/api/plans', plan('Plan par defaut', { id: PD }));
+  r = await autre('PUT', '/api/settings/default-plan', { plan: PD });
+  check('un professeur ne peut pas choisir le plan par defaut (403)', r.status === 403, r);
+  r = await chef('PUT', '/api/settings/default-plan', { plan: '00000000-0000-4000-8000-000000000000' });
+  check('un plan inexistant est refuse (404)', r.status === 404, r);
+  r = await chef('PUT', '/api/settings/default-plan', { plan: PD });
+  check('l admin choisit le plan par defaut', r.status === 200 && r.data.default_plan === PD, r);
+  r = await anon('GET', '/api/settings');
+  check('le reglage est lu par l appli', r.data.default_plan === PD, r.data);
+  await chef('DELETE', '/api/plans/' + PD);
+  r = await anon('GET', '/api/settings');
+  check('supprimer le plan efface le reglage', r.data.default_plan === null, r.data);
 
   console.log('\n[7] Invitations');
   mails.length = 0;

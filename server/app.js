@@ -382,8 +382,20 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     /* `reset` dit à l'écran de connexion s'il peut proposer « Mot de passe oublié ». */
     ['GET', /^\/settings$/, 'public', async () => ({
       logo: ((await q(`select logo from app_settings where id = 1`))[0] || {}).logo || null,
-      reset: (await mailConfig()).ready
+      reset: (await mailConfig()).ready,
+      default_plan: ((await q(`select default_plan from app_settings where id = 1`))[0] || {}).default_plan || null
     })],
+
+    /* Plan sur lequel le site s'ouvre pour tout le monde (null = le dernier plan consulté). */
+    ['PUT', /^\/settings\/default-plan$/, 'admin', async ({ body }) => {
+      const plan = body.plan == null ? null : String(body.plan);
+      if (plan !== null) {
+        if (!UUID.test(plan)) throw new HttpError(400, 'Identifiant de plan invalide.');
+        if (!(await q(`select 1 from plans where id = $1`, [plan]))[0]) throw new HttpError(404, 'Plan introuvable.');
+      }
+      await q(`update app_settings set default_plan = $1, updated_at = now() where id = 1`, [plan]);
+      return { default_plan: plan };
+    }],
 
     /* Messagerie. Le mot de passe de la boîte ne ressort jamais du serveur. */
     ['GET', /^\/settings\/mail$/, 'admin', async () => {

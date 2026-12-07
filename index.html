@@ -4,7 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Plan de formation — BTS Électrotechnique</title>
-<link rel="stylesheet" href="app.css">
+<!-- « ?v=3 » : nouvelle adresse pour ces fichiers, afin qu aucun navigateur ne réutilise ceux de
+     l ancienne version (Supabase) restés dans son cache. Inutile d y toucher aux mises à jour suivantes :
+     le serveur demande désormais au navigateur de revérifier à chaque visite. -->
+<link rel="stylesheet" href="app.css?v=3">
 </head>
 <body>
 
@@ -152,7 +155,7 @@
 <div id="printArea"></div>
 
 <!-- Données + application (fichiers séparés) -->
-<script src="seed.js" charset="UTF-8"></script>
-<script src="app.js" charset="UTF-8"></script>
+<script src="seed.js?v=3" charset="UTF-8"></script>
+<script src="app.js?v=3" charset="UTF-8"></script>
 </body>
 </html>

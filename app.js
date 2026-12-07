@@ -470,7 +470,8 @@ function renderGrid(){
   // corner
   const corner=document.createElement("div");
   corner.className="corner";
-  corner.innerHTML=`<div class="yr">${esc(y.label)}</div><div class="sub">${esc(plan.name)}</div>`;
+  corner.innerHTML=`<div class="yr">${esc(y.label)}</div><div class="sub">${esc(plan.name)}</div>`+
+    (imgSrc(plan.partnerLogo)?`<img class="plogo" alt="Logo du partenaire" src="${imgSrc(plan.partnerLogo)}">`:``);
   grid.appendChild(corner);
 
   // semester header (group by semester value, contiguous)
@@ -512,7 +513,7 @@ function renderGrid(){
     const lab=document.createElement("div");
     lab.className="rowlab"+(ri%2?" alt":"");
     lab.style.gridRow = `${4+ri}`;
-    lab.innerHTML=`<span class="txt" title="Double-cliquez pour renommer">${esc(row.label||"")}</span>`;
+    lab.innerHTML=(imgSrc(row.icon)?`<img class="rowicon" alt="" src="${imgSrc(row.icon)}">`:``)+`<span class="txt" title="Double-cliquez pour renommer">${esc(row.label||"")}</span>`;
     lab.querySelector(".txt").addEventListener("dblclick",e=>{e.stopPropagation();startLabelEdit(ri,e.currentTarget);});
     if(editMode){
       const m=document.createElement("button");
@@ -2104,11 +2105,11 @@ function newBlankPlan(){
       let p;
       if(DB.plans[base]){
         const src=clone(DB.plans[base]);
-        p={ name, font:src.font, fontSize:src.fontSize, colWidth:src.colWidth, teachers:src.teachers||[], years:[] };
+        p={ name, font:src.font, fontSize:src.fontSize, colWidth:src.colWidth, teachers:src.teachers||[], partnerLogo:src.partnerLogo, years:[] };
         for(let i=0;i<n;i++){
           const s=sy+i, weeks=generateSchoolYearWeeks(s), W=weeks.length;
           const sry=src.years[Math.min(i,src.years.length-1)];
-          const rows=sry.rows.map(r=>({ label:r.label, color:r.color, height:r.height,
+          const rows=sry.rows.map(r=>({ label:r.label, color:r.color, height:r.height, icon:r.icon,
             activities:(r.activities||[]).map(a=>({ ...a, id:uid(), start:Math.min(a.start,W-1), end:Math.min(a.end,W-1) })) }));
           const bands=(sry.bands||[]).map(b=>({ ...b, id:uid(), start:Math.min(b.start,W-1), end:Math.min(b.end,W-1) }));
           p.years.push({ label:labFor(i,s), semesters:semsFor(i), startYear:s, weeks, rows, bands });
@@ -2164,12 +2165,17 @@ function download(name,content,type){
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
+/* Images rangées dans un plan : logo d'un partenaire (plan.partnerLogo, affiché
+   dans le coin du tableau et l'en-tête d'impression) et icône d'une ligne
+   (row.icon). Seule une image intégrée (data:) est acceptée, jamais une adresse. */
+function imgSrc(v){ return (typeof v==="string" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(v)) ? v : ""; }
 /* En-tête d'impression (titre + logo + nom + année) pour une année donnée */
 function printHeaderHTML(yr){
   const logo=($("#brandLogo")&&$("#brandLogo").src) || (document.querySelector('#authScreen .logo-lg-img')||{}).src || "";
   return `<div class="ph-main">PLAN DE FORMATION</div>`+
     `<div class="ph-row">`+
       (logo?`<img class="ph-logo" src="${logo}">`:``)+
+      (imgSrc(plan.partnerLogo)?`<img class="ph-logo" src="${imgSrc(plan.partnerLogo)}">`:``)+
       `<div class="ph-txt"><div class="ph-title">${esc(plan.name)}</div>`+
       `<div class="ph-sub">${esc(yr.label)} · édité le ${new Date().toLocaleDateString("fr-FR")}</div></div>`+
     `</div>`;

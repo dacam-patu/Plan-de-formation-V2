@@ -2133,14 +2133,21 @@ function newBlankPlan(){
       if(yr===startYear)o.selected=true; ySel.appendChild(o);
     }
     baseSel.innerHTML="";
+    /* Mêmes rubriques (lignes) qu'un plan existant, cases vides : proposé en premier,
+       et choisi d'office pour le plan affiché. */
+    DB.order.forEach(id=>{ const o=document.createElement("option"); o.value="rub:"+id; o.textContent="Mêmes rubriques que : "+DB.plans[id].name+" (cases vides)"; baseSel.appendChild(o); });
     const oT=document.createElement("option"); oT.value="__tpl__"; oT.textContent="Modèle BTS (matières vides)"; baseSel.appendChild(oT);
     const oM=document.createElement("option"); oM.value="__melec__"; oM.textContent="Modèle Bac pro MELEC (pôles, compétences, matières vides)"; baseSel.appendChild(oM);
     const oE=document.createElement("option"); oE.value="__empty__"; oE.textContent="Plan vierge (quelques lignes)"; baseSel.appendChild(oE);
-    DB.order.forEach(id=>{ const o=document.createElement("option"); o.value=id; o.textContent="Repartir de : "+DB.plans[id].name; baseSel.appendChild(o); });
+    DB.order.forEach(id=>{ const o=document.createElement("option"); o.value=id; o.textContent="Copie complète de : "+DB.plans[id].name+" (avec son contenu)"; baseSel.appendChild(o); });
+    const rubSrc=b=>(b.indexOf("rub:")===0 && DB.plans[b.slice(4)]) || null;      // plan dont on reprend les rubriques
+    if(plan && DB.plans[DB.currentId]){ baseSel.value="rub:"+DB.currentId; dur.value=String(Math.min(3,Math.max(1,plan.years.length))); }
+    else baseSel.value="__tpl__";
     const refresh=()=>{
       const sy=+ySel.value, n=+dur.value, base=baseSel.value;
       if(n===3 && base==="__tpl__" && !baseSel.dataset.touched){ baseSel.value="__melec__"; }   // un cursus de 3 ans = bac pro
       nm.value = nm.dataset.touched ? nm.value : (n===3 ? `BAC PRO MELEC ${sy}-${sy+n}` : `BTS Électrotechnique ${sy}-${sy+n}`);
+      const rs=rubSrc(base);
       const otez=vac.checked;
       const lines=[], manquantes=[], partielles=new Set();
       for(let i=0;i<n;i++){
@@ -2159,6 +2166,7 @@ function newBlankPlan(){
       if(manquantes.length) note+=`<br><br>⚠️ Calendrier officiel pas encore publié pour ${manquantes.join(" et ")} : ces années gardent toutes leurs semaines. Vous les ajusterez par ⋯ → Semaines de l'année.`;
       if(partielles.size) note+=`<br><br>ℹ️ Semaines à cheval sur des vacances, <b>conservées</b> (à vous de voir) : ${[...partielles].sort((a,b)=>a-b).map(w=>"S"+w).join(", ")}.`;
       if(DB.plans[base]) note+=`<br><br>📋 Le contenu (activités, bandes, profs) de « ${esc(DB.plans[base].name)} » sera repris et replacé sur le nouveau calendrier.`;
+      if(rs) note+=`<br><br>📋 Les rubriques (lignes du tableau) de « ${esc(rs.name)} » seront reprises telles quelles, avec leurs couleurs. Les cases seront vides, à vous de les remplir.`;
       prev.innerHTML="📅 "+lines.join("<br>")+note;
     };
     nm.oninput=()=>{ nm.dataset.touched="1"; };
@@ -2171,7 +2179,20 @@ function newBlankPlan(){
       const semsFor=i=>(n===3||i===0)?["SEMESTRE 1","SEMESTRE 2"]:["SEMESTRE 3","SEMESTRE 4"];
       const labFor=(i,s)=>`${yearNames(n)[i]} · ${s}-${s+1}`;
       let p;
-      if(DB.plans[base]){
+      const rs=rubSrc(base);
+      if(rs){
+        /* Mêmes rubriques que l'original : lignes, couleurs, hauteurs, icônes, intitulés des
+           périodes, professeurs et logo. Ni activités ni bandes. */
+        const src=clone(rs);
+        p={ name, font:src.font, fontSize:src.fontSize, colWidth:src.colWidth, teachers:src.teachers||[], partnerLogo:src.partnerLogo, years:[] };
+        for(let i=0;i<n;i++){
+          const s=sy+i, sry=src.years[Math.min(i,src.years.length-1)];
+          const nom=(i<src.years.length && String(sry.label||"").includes(" · ")) ? String(sry.label).split(" · ")[0] : yearNames(n)[i];
+          p.years.push({ label:`${nom} · ${s}-${s+1}`, semesters:(i<src.years.length && sry.semesters) ? sry.semesters.slice() : semsFor(i), startYear:s,
+            weeks:generateSchoolYearWeeks(s),
+            rows:sry.rows.map(r=>({ label:r.label, color:r.color, height:r.height, icon:r.icon, activities:[] })), bands:[] });
+        }
+      } else if(DB.plans[base]){
         const src=clone(DB.plans[base]);
         p={ name, font:src.font, fontSize:src.fontSize, colWidth:src.colWidth, teachers:src.teachers||[], partnerLogo:src.partnerLogo, years:[] };
         for(let i=0;i<n;i++){

@@ -91,6 +91,8 @@ Plan de formation V2/
 
 ### Professeurs
 - **Importer une liste** de professeurs (coller une liste ou fichier `.txt` / `.csv`), chacun avec sa couleur.
+  Une ligne = une personne : un fichier de tableur `NOM;Prénom;e-mail` donne « NOM Prénom » (l'e-mail est ignoré).
+  Un bouton permet de vider la liste pour recommencer un import.
 - **Affecter** un ou plusieurs professeurs à chaque activité **ou** bande (co-enseignement possible).
 - **Pastilles d'initiales** affichées sur les cases.
 - **Filtre par professeur** : met en évidence uniquement ses créneaux (la 1ʳᵉ ligne « Systèmes/Projets » reste toujours visible comme référence).

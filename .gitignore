@@ -1,3 +1,5 @@
 node_modules/
 .env
 server/.dev-data/
+# Listes nominatives (noms et e-mails de collegues) : jamais sur GitHub
+docs/*.csv

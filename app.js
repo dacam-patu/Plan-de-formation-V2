@@ -932,8 +932,26 @@ function renderTeacherFilter(){
   if(!plan || !plan.teachers.some(t=>t.id===filterTeacher)) filterTeacher="";
   sel.value=filterTeacher;
 }
+/* Lit une liste de professeurs : UNE PERSONNE PAR LIGNE.
+   Une ligne peut être un simple nom (« M. Dupont ») ou une ligne de tableur
+   dont les colonnes sont séparées par ; , ou tabulation (« NOM;PRÉNOM;e-mail ») :
+   les colonnes forment alors un seul nom, « NOM Prénom ». Les adresses e-mail
+   et la ligne de titres (Nom;Prénom;…) sont ignorées. */
+function parseTeacherLines(txt){
+  const titre=/^(noms?|pr[ée]noms?|e-?mails?|mails?|courriels?|adresses?|professeurs?|enseignants?)$/i;
+  const prenom=w=>(w===w.toUpperCase() && w!==w.toLowerCase())     // « WILLY GERARD » → « Willy Gerard »
+    ? w.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu,(m,a,b)=>a+b.toUpperCase()) : w;
+  const out=[];
+  String(txt||"").replace(/^﻿/,"").split(/\r?\n/).forEach(line=>{
+    const cols=line.split(/[;,\t]/).map(c=>c.trim().replace(/^"(.*)"$/,"$1").trim()).filter(c=>c && !c.includes("@"));
+    if(!cols.length || cols.every(c=>titre.test(c))) return;
+    const name=[cols[0], ...cols.slice(1).map(prenom)].join(" ").replace(/\s+/g," ");
+    if(!out.some(n=>n.toLowerCase()===name.toLowerCase())) out.push(name);
+  });
+  return out;
+}
 function addTeachersFromText(txt){
-  const names=(txt||"").split(/\r?\n|;/).map(s=>s.trim()).filter(Boolean);
+  const names=parseTeacherLines(txt);
   let added=0;
   names.forEach(n=>{
     if(!plan.teachers.some(t=>t.name.toLowerCase()===n.toLowerCase())){
@@ -957,8 +975,15 @@ function removeTeacher(id){
 function importTeachersFile(done){
   const inp=document.createElement("input"); inp.type="file"; inp.accept=".txt,.csv,text/plain,text/csv";
   inp.onchange=()=>{ const f=inp.files[0]; if(!f)return; const rd=new FileReader();
-    rd.onload=()=>{ const n=addTeachersFromText(rd.result); toast(n+" professeur(s) importé(s)"); done&&done(); };
-    rd.readAsText(f); };
+    rd.onload=()=>{
+      /* Un fichier enregistré par Excel est souvent en Windows-1252, pas en UTF-8 :
+         on essaie l'UTF-8 strict, et on se rabat sur Windows-1252 si les accents ne passent pas. */
+      let txt;
+      try{ txt=new TextDecoder("utf-8",{fatal:true}).decode(rd.result); }
+      catch(e){ txt=new TextDecoder("windows-1252").decode(rd.result); }
+      const n=addTeachersFromText(txt);
+      toast(n ? n+" professeur(s) importé(s)" : "Aucun nouveau professeur dans ce fichier"); done&&done(); };
+    rd.readAsArrayBuffer(f); };
   inp.click();
 }
 function openTeacherManager(){
@@ -966,12 +991,13 @@ function openTeacherManager(){
     const draw=()=>{
       body.innerHTML="";
       const imp=document.createElement("div"); imp.className="field";
-      imp.innerHTML=`<label>Importer / saisir des professeurs (un nom par ligne)</label>
+      imp.innerHTML=`<label>Importer / saisir des professeurs (une personne par ligne)</label>
         <textarea id="tmPaste" placeholder="M. Dupont&#10;Mme Martin&#10;M. Bernard"></textarea>
         <div class="teach-import" style="margin-top:8px">
           <button class="primary" id="tmAdd">＋ Ajouter à la liste</button>
           <button id="tmFile">⬆ Importer un fichier .txt / .csv</button>
-        </div>`;
+        </div>
+        <div class="hint" style="margin-top:6px">Fichier de tableur accepté : une ligne <b>NOM;Prénom;e-mail</b> donne une seule personne (l'e-mail est ignoré).</div>`;
       body.appendChild(imp);
       const lab=document.createElement("div"); lab.className="hint"; lab.style.margin="16px 0 8px";
       lab.textContent = plan.teachers.length ? (plan.teachers.length+" professeur(s) — modifiez le nom ou la couleur, ou supprimez :") : "Aucun professeur pour le moment.";
@@ -989,6 +1015,15 @@ function openTeacherManager(){
         row.append(col,name,pill,del); list.appendChild(row);
       });
       body.appendChild(list);
+      if(plan.teachers.length){     // repartir de zéro après un import raté, sans supprimer un par un
+        const wipe=document.createElement("button"); wipe.className="danger"; wipe.style.marginTop="10px";
+        wipe.textContent="🗑 Supprimer tous les professeurs";
+        wipe.onclick=()=>{
+          if(!confirm("Supprimer les "+plan.teachers.length+" professeurs de ce plan ?\n\nIls seront retirés de tous les créneaux où ils sont affectés.")) return;
+          plan.teachers.slice().forEach(t=>removeTeacher(t.id)); draw(); toast("Liste des professeurs vidée");
+        };
+        body.appendChild(wipe);
+      }
       body.querySelector("#tmAdd").onclick=()=>{ const n=addTeachersFromText(body.querySelector("#tmPaste").value); toast(n?`${n} ajouté(s)`:"Aucun nouveau nom"); draw(); };
       body.querySelector("#tmFile").onclick=()=>importTeachersFile(draw);
     };

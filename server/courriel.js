@@ -11,7 +11,7 @@ function messageErreur(e) {
   return e.message;
 }
 
-async function envoyer(cfg, { to, subject, text }) {
+async function envoyer(cfg, { to, subject, text, replyTo }) {
   const port = Number(cfg.port) || 465;
   const transport = nodemailer.createTransport({
     host: cfg.host, port, secure: port === 465, requireTLS: port !== 465,
@@ -19,7 +19,7 @@ async function envoyer(cfg, { to, subject, text }) {
     connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 30000
   });
   try {
-    await transport.sendMail({ from: { name: 'Plan de formation', address: cfg.user }, to, subject, text });
+    await transport.sendMail({ from: { name: 'Plan de formation', address: cfg.user }, to, subject, text, replyTo });
   } catch (e) { e.friendly = messageErreur(e); throw e; }
   finally { transport.close(); }
 }

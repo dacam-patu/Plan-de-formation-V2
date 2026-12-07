@@ -90,6 +90,13 @@ Elle est réglée sur la même boîte Hostinger que l'application `inventaire-me
 - Les liens pointent vers l'adresse du site au moment où l'admin a enregistré la messagerie :
   après un changement d'adresse, rouvrir Administration et cliquer **Enregistrer**.
 
+## Inviter des collègues
+
+**⋯ → Administration → Inviter des collègues** : coller des adresses (ou importer un fichier `.csv`, les
+e-mails y sont repérés tout seuls), relire l'objet et le message, puis envoyer. Les e-mails partent de la
+boîte de la messagerie ; les réponses des collègues arrivent à l'adresse du compte admin qui a envoyé.
+Les adresses qui ont déjà un compte ne sont pas relancées, et 50 adresses au plus partent par envoi.
+
 ## Comptes
 
 - Sur une base neuve, **le tout premier compte créé devient administrateur**.

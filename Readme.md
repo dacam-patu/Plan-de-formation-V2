@@ -106,6 +106,8 @@ Plan de formation V2/
   - **Co-éditeurs** : les personnes autorisées peuvent **modifier** le plan.
 - Un plan qu'un collègue vous a ouvert affiche le badge **👥 Partagé avec vous**.
 - **Panneau admin** (⋯ → *Administration*) : liste des comptes, changement de rôle, logo de l'établissement, messagerie.
+- **Inviter des collègues** (panneau admin) : coller des adresses ou importer un fichier `.csv`, relire le message,
+  puis l'envoyer. Les adresses déjà inscrites ne sont pas relancées ; les réponses reviennent à l'admin.
 - Sur une base neuve, **le premier compte créé est administrateur**.
 - Les droits sont appliqués **par le serveur** (`server/app.js`) : ils ne peuvent pas être contournés depuis le navigateur.
 

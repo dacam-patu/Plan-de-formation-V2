@@ -19,6 +19,7 @@ const bcrypt = require('bcryptjs');
 const COOKIE = 'pdf_session';
 const SESSION_DAYS = 30;
 const RESET_MINUTES = 60;                  // durée de validité d'un lien « mot de passe oublié »
+const MAX_INVITES = 50;                    // adresses par envoi d'invitation
 const RESET_PAUSE_SECONDS = 120;           // délai minimal entre deux e-mails pour un même compte
 const MAX_BODY = 8 * 1024 * 1024;          // un plan complet pèse quelques centaines de Ko
 const MAX_LOGO = 700 * 1024;               // ~400 Ko d'image une fois encodée en base64
@@ -400,6 +401,33 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
         });
       } catch (err) { throw new HttpError(502, "L'envoi a échoué : " + (err.friendly || err.message)); }
       return { ok: true, to: me.email };
+    }],
+
+    /* Invitation : l'admin envoie un message (qu'il a relu) à une liste d'adresses.
+       Les réponses des destinataires lui reviennent (Reply-To). Les adresses qui ont
+       déjà un compte sont laissées de côté. Le compte rendu dit ce qui est parti ou non. */
+    ['POST', /^\/invitations$/, 'admin', async ({ me, body }) => {
+      const subject = String(body.subject || '').replace(/[\r\n]+/g, ' ').trim();
+      const message = String(body.message || '').trim();
+      const list = Array.isArray(body.emails) ? body.emails : [];
+      if (!subject || subject.length > 150) throw new HttpError(400, "L'objet est vide ou trop long (150 caractères maximum).");
+      if (!message || message.length > 5000) throw new HttpError(400, 'Le message est vide ou trop long (5000 caractères maximum).');
+      const emails = [...new Set(list.map(e => String(e || '').trim().toLowerCase()).filter(Boolean))];
+      if (!emails.length) throw new HttpError(400, 'Aucune adresse à inviter.');
+      if (emails.length > MAX_INVITES) throw new HttpError(400, `Trop d'adresses d'un coup (${MAX_INVITES} maximum par envoi).`);
+      const cfg = await mailConfig();
+      if (!cfg.ready) throw new HttpError(400, "La messagerie n'est pas réglée : complétez d'abord la rubrique Messagerie.");
+      const known = new Set((await q(`select email from users`)).map(r => r.email));
+      const out = { sent: [], skipped: [], failed: [] };
+      for (const email of emails) {
+        if (!EMAIL.test(email) || email.length > 200) { out.failed.push({ email, error: 'adresse invalide' }); continue; }
+        if (known.has(email)) { out.skipped.push(email); continue; }
+        try {
+          await sendMail(cfg, { to: email, subject, text: message + '\n', replyTo: me.email });
+          out.sent.push(email);
+        } catch (err) { out.failed.push({ email, error: err.friendly || err.message }); }
+      }
+      return out;
     }],
 
     ['PUT', /^\/settings\/logo$/, 'admin', async ({ body }) => {

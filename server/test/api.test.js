@@ -218,7 +218,27 @@ function client(base) {
   r = await anon('POST', '/api/auth/reset', { token: 'perime', password: 'encoreunautre1' });
   check('un lien perime est refuse (400)', r.status === 400, r);
 
-  console.log('\n[7] Protections');
+  console.log('\n[7] Invitations');
+  mails.length = 0;
+  const invit = { subject: 'Acces au site', message: 'Bonjour,\nLe site est ici : https://plan.exemple.fr', emails: ['Nouveau@ex.fr', 'nouveau@ex.fr', ' autre@ex.fr ', 'carol@ex.fr', 'pas-une-adresse'] };
+  r = await carol('POST', '/api/invitations', invit);
+  check('un professeur ne peut pas envoyer d invitation (403)', r.status === 403 && mails.length === 0, r);
+  r = await bob('POST', '/api/invitations', Object.assign({}, invit, { message: '  ' }));
+  check('message vide refuse (400)', r.status === 400, r);
+  r = await bob('POST', '/api/invitations', Object.assign({}, invit, { emails: Array.from({ length: 51 }, (_, i) => 'p' + i + '@ex.fr') }));
+  check('plus de 50 adresses d un coup : refuse (400), rien ne part', r.status === 400 && mails.length === 0, r);
+  r = await bob('POST', '/api/invitations', invit);
+  check('envoi : 2 parties, doublon ecarte', r.status === 200 && r.data.sent.join() === 'nouveau@ex.fr,autre@ex.fr' && mails.length === 2, r);
+  check('adresse deja inscrite laissee de cote', r.data.skipped.join() === 'carol@ex.fr', r.data);
+  check('adresse invalide signalee', r.data.failed.length === 1 && r.data.failed[0].email === 'pas-une-adresse', r.data);
+  check('le message part tel que relu, les reponses reviennent a l admin',
+    mails[0].to === 'nouveau@ex.fr' && mails[0].subject === 'Acces au site' && mails[0].text.startsWith('Bonjour,\nLe site est ici') && mails[0].replyTo === 'bob@ex.fr', mails[0]);
+  mailDown = true; r = await bob('POST', '/api/invitations', Object.assign({}, invit, { emails: ['encore@ex.fr'] })); mailDown = false;
+  check('un echec d envoi est rapporte adresse par adresse', r.status === 200 && r.data.sent.length === 0 && r.data.failed[0].email === 'encore@ex.fr', r);
+  r = await bob('POST', '/api/invitations', Object.assign({}, invit, { subject: 'Objet\r\nBcc: pirate@ex.fr', emails: ['propre@ex.fr'] }));
+  check('un retour a la ligne dans l objet est neutralise', r.status === 200 && !/[\r\n]/.test(mails[mails.length - 1].subject), mails[mails.length - 1]);
+
+  console.log('\n[8] Protections');
   r = await bob('POST', '/api/plans', plan('x', { id: P2 }), { Origin: 'https://ailleurs.example' });
   check('une ecriture venue d un autre site est refusee (403)', r.status === 403, r);
   for (const f of ['/', '/app.js', '/app.css', '/seed.js', '/logo.png']) {

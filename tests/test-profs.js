@@ -42,5 +42,16 @@ if (fs.existsSync(f)) {
     ['ATTIAVE Joseph', 'BOYER Willy Gerard', 'CAMALON David', 'GABRIEL Philippe', 'MOULTANIN David Henri', 'PAINIAYE Mehdi', 'VIDOT Laurent']);
 } else console.log('  (fichier absent : verification sautee)');
 
+console.log('\n[D] Adresses e-mail a inviter');
+const emails = txt => JSON.parse(vm.runInContext('JSON.stringify(extractEmails(' + JSON.stringify(txt) + '))', S));
+check('reperees dans un fichier NOM;PRENOM;e-mail',
+  emails('ATTIAVE;JOSEPH;Joseph-Laval-Me.Attiave@ac-reunion.fr\r\nBOYER;WILLY GERARD;Willy-Gerard.Boyer@ac-reunion.fr\r\n'),
+  ['joseph-laval-me.attiave@ac-reunion.fr', 'willy-gerard.boyer@ac-reunion.fr']);
+check('une par ligne, separees par des virgules, ou « Nom <adresse> »',
+  emails('a@ex.fr\nb@ex.fr, c@ex.fr ; Jean Dupont <d@ex.fr>\n"e@ex.fr"'), ['a@ex.fr', 'b@ex.fr', 'c@ex.fr', 'd@ex.fr', 'e@ex.fr']);
+check('doublons retires, casse indifferente, point final ecarte', emails('A@ex.fr a@ex.fr\nEcrivez a b@ex.fr.'), ['a@ex.fr', 'b@ex.fr']);
+check('texte sans adresse', emails('Nom;Prenom\nDUPONT;Jean'), []);
+if (fs.existsSync(f)) check('le fichier fourni contient 7 adresses', emails(fs.readFileSync(f, 'utf8')).length, 7);
+
 console.log('\n' + (failures ? failures + ' verification(s) en echec' : 'Toutes les verifications passent'));
 process.exit(failures ? 1 : 0);

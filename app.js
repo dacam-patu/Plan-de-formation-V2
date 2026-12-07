@@ -972,7 +972,8 @@ function removeTeacher(id){
   if(filterTeacher===id) filterTeacher="";
   persistDebounced(); renderTeacherFilter(); renderGrid();
 }
-function importTeachersFile(done){
+/* Fait choisir un fichier .txt / .csv et en donne le texte à `use`. */
+function pickTextFile(use){
   const inp=document.createElement("input"); inp.type="file"; inp.accept=".txt,.csv,text/plain,text/csv";
   inp.onchange=()=>{ const f=inp.files[0]; if(!f)return; const rd=new FileReader();
     rd.onload=()=>{
@@ -981,10 +982,19 @@ function importTeachersFile(done){
       let txt;
       try{ txt=new TextDecoder("utf-8",{fatal:true}).decode(rd.result); }
       catch(e){ txt=new TextDecoder("windows-1252").decode(rd.result); }
-      const n=addTeachersFromText(txt);
-      toast(n ? n+" professeur(s) importé(s)" : "Aucun nouveau professeur dans ce fichier"); done&&done(); };
+      use(txt); };
     rd.readAsArrayBuffer(f); };
   inp.click();
+}
+function importTeachersFile(done){
+  pickTextFile(txt=>{ const n=addTeachersFromText(txt);
+    toast(n ? n+" professeur(s) importé(s)" : "Aucun nouveau professeur dans ce fichier"); done&&done(); });
+}
+/* Relève les adresses e-mail d'un texte quelconque (lignes, « NOM;Prénom;e-mail »,
+   « Nom <adresse> »…), en minuscules et sans doublon. */
+function extractEmails(txt){
+  const found=String(txt||"").match(/[^\s;,<>()"']+@[^\s;,<>()"']+\.[^\s;,<>()"'.]+/g)||[];
+  return [...new Set(found.map(e=>e.toLowerCase().replace(/^[.:]+|[.:]+$/g,"")))];
 }
 function openTeacherManager(){
   openModal("👤 Professeurs", (body,foot,close)=>{
@@ -1190,6 +1200,8 @@ function openAdminPanel(){
       const sepA=document.createElement("div"); sepA.style.cssText="height:1px;background:var(--line);margin:0 0 14px"; body.appendChild(sepA);
       body.appendChild(buildMailSettings());
       const sepB=document.createElement("div"); sepB.style.cssText="height:1px;background:var(--line);margin:16px 0 14px"; body.appendChild(sepB);
+      body.appendChild(buildInviteBlock());
+      const sepC=document.createElement("div"); sepC.style.cssText="height:1px;background:var(--line);margin:16px 0 14px"; body.appendChild(sepC);
       const info=document.createElement("div"); info.className="hint"; info.style.margin="0 0 10px";
       info.textContent=data.length+" compte(s). Choisissez le rôle de chacun :"; body.appendChild(info);
       const list=document.createElement("div"); list.className="list";
@@ -1266,6 +1278,60 @@ function buildMailSettings(){
     const {data,error}=await api("POST","/settings/mail/test");
     bTest.disabled=false; bTest.textContent=old;
     toast(error ? error.message : "E-mail d'essai envoyé à "+data.to+" ✓");
+  };
+  return box;
+}
+
+/* ---- Inviter des collègues : envoie l'adresse du site à une liste d'e-mails (admin) ----
+   L'admin relit et corrige le message avant l'envoi ; rien ne part sans confirmation.
+   Le serveur laisse de côté les adresses qui ont déjà un compte et rend un compte rendu. */
+function buildInviteBlock(){
+  const box=document.createElement("div"); box.className="field";
+  box.innerHTML='<label>Inviter des collègues</label>';
+  const hint=document.createElement("div"); hint.className="hint"; hint.style.marginBottom="8px";
+  hint.textContent="Envoie l'adresse du site par e-mail. Collez des adresses, ou importez un fichier (les e-mails y sont repérés tout seuls).";
+  const list=document.createElement("textarea"); list.rows=4; list.placeholder="prenom.nom@ac-reunion.fr\nautre.collegue@ac-reunion.fr";
+  const row1=document.createElement("div"); row1.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
+  const bFile=document.createElement("button"); bFile.textContent="⬆ Adresses depuis un fichier .csv";
+  const count=document.createElement("span"); count.className="hint";
+  row1.append(bFile,count);
+  const subject=document.createElement("input"); subject.type="text"; subject.maxLength=150; subject.value="Plan de formation — accès au site";
+  subject.style.marginBottom="8px";
+  const message=document.createElement("textarea"); message.rows=9; message.maxLength=5000;
+  message.value="Bonjour,\n\nLe plan de formation de la section est désormais consultable en ligne :\n"+location.origin+"\n\n"+
+    "Pour y accéder, cliquez sur « Créer un compte » et inscrivez-vous avec cette adresse e-mail et un mot de passe "+
+    "de votre choix (8 caractères minimum). En cas d'oubli, le lien « Mot de passe oublié ? » vous permet d'en choisir un nouveau.\n\n"+
+    "Cordialement,\n"+((me&&me.name)||"");
+  const bSend=document.createElement("button"); bSend.className="primary"; bSend.style.marginTop="8px";
+  const report=document.createElement("div"); report.className="hint"; report.style.cssText="margin-top:8px;white-space:pre-wrap";
+  box.append(hint,list,row1,subject,message,bSend,report);
+
+  const paint=()=>{ const n=extractEmails(list.value).length;
+    count.textContent = n ? n+" adresse(s) reconnue(s)" : "";
+    bSend.textContent = n ? "✉️ Envoyer l'invitation à "+n+" adresse(s)" : "✉️ Envoyer l'invitation";
+    bSend.disabled = !n; };
+  list.oninput=paint; paint();
+  bFile.onclick=()=>pickTextFile(txt=>{
+    const all=[...new Set([...extractEmails(list.value), ...extractEmails(txt)])];
+    list.value=all.join("\n"); paint();
+    toast(all.length ? all.length+" adresse(s) dans la liste" : "Aucune adresse e-mail trouvée dans ce fichier");
+  });
+  bSend.onclick=async()=>{
+    const emails=extractEmails(list.value);
+    if(!emails.length) return;
+    if(!subject.value.trim() || !message.value.trim()){ toast("L'objet et le message ne peuvent pas être vides."); return; }
+    if(!confirm("Envoyer ce message à "+emails.length+" adresse(s) ?\n\n"+emails.join("\n")+"\n\nUn e-mail envoyé ne peut pas être rattrapé.")) return;
+    bSend.disabled=true; bSend.textContent="Envoi en cours…"; report.textContent="";
+    const {data,error}=await api("POST","/invitations",{emails, subject:subject.value.trim(), message:message.value.trim()});
+    if(error){ report.textContent="❌ "+error.message; paint(); return; }
+    const lines=[];
+    if(data.sent.length)    lines.push("✅ Envoyé à "+data.sent.length+" adresse(s) :\n   "+data.sent.join("\n   "));
+    if(data.skipped.length) lines.push("⏭️ Déjà inscrit(s), non relancé(s) :\n   "+data.skipped.join("\n   "));
+    if(data.failed.length)  lines.push("❌ Échec :\n   "+data.failed.map(f=>f.email+" — "+f.error).join("\n   "));
+    report.textContent=lines.join("\n");
+    /* On ne garde dans la liste que les adresses en échec, pour pouvoir corriger et renvoyer sans doublon. */
+    list.value=data.failed.map(f=>f.email).join("\n"); paint();
+    toast(data.sent.length ? "Invitation envoyée à "+data.sent.length+" adresse(s) ✓" : "Aucun e-mail n'est parti");
   };
   return box;
 }

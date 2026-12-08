@@ -18,7 +18,8 @@ const DATA = JSON.stringify(win.SEED);
 const created = [];
 function load(user) {
   const rows = [
-    { id: 'pub', owner: 'admin', name: 'Plan publie', data: JSON.parse(DATA), published: true, shared: false, updated_at: 'r1' },
+    { id: 'pub', owner: 'admin', name: 'Plan publie', data: JSON.parse(DATA), published: true, shared: false, owner_admin: true, updated_at: 'r1' },
+    { id: 'coll', owner: 'u9', name: 'Plan d un collegue', data: JSON.parse(DATA), published: true, shared: false, owner_admin: false, updated_at: 'r3' },
     { id: 'part', owner: 'admin', name: 'Plan partage', data: JSON.parse(DATA), published: false, shared: true, updated_at: 'r2' },
   ];
   const fetchStub = async (url, opt) => {
@@ -47,7 +48,8 @@ function check(name, cond, extra) {
   {
     const S = load({ id: 'u1', role: 'prof', can_create: false, can_edit: false, email: 'p@x', name: 'P' });
     await ev(S, 'cloudLoad()');
-    check('le plan publie est en lecture seule', ev(S, "canEditPlan('pub')") === false);
+    check('le plan publie par l admin est en lecture seule', ev(S, "canEditPlan('pub')") === false);
+    check('le plan publie par un collegue est modifiable', ev(S, "canEditPlan('coll')") === true);
     check('le plan partage avec lui reste modifiable', ev(S, "canEditPlan('part')") === true);
     check('il peut demarrer un plan neuf (vierge)', ev(S, 'canCreate()') === true);
     ev(S, "DB.currentId='pub'; plan=DB.plans.pub; duplicatePlan();");

@@ -126,8 +126,14 @@ function client(base) {
   let rev3 = r.data.updated_at;
   r = await carol('GET', '/api/plans');
   check('Carol voit le plan publie, non partage', r.data.length === 1 && r.data[0].shared === false, r);
-  r = await carol('PUT', '/api/plans/' + P1, plan('Pirate', { rev: rev3 }));
-  check('... mais en lecture seule (403)', r.status === 403, r);
+  check('... avec l indication que son proprietaire n est pas admin', r.data[0].owner_admin === false, r.data[0]);
+  r = await carol('PUT', '/api/plans/' + P1, plan('Revu par Carol', { rev: rev3 }));
+  check('plan publie par un professeur : une collegue peut le modifier', r.status === 200, r);
+  rev3 = r.data.updated_at;
+  r = await carol('DELETE', '/api/plans/' + P1);
+  check('... sans pouvoir le supprimer (403)', r.status === 403, r);
+  r = await carol('PUT', '/api/plans/' + P1 + '/published', { published: false });
+  check('... ni le depublier (403)', r.status === 403, r);
   r = await carol('PUT', '/api/plans/' + P1 + '/editors/' + C);
   check('Carol ne peut pas s autoriser elle-meme (403)', r.status === 403, r);
   r = await bob('PUT', '/api/plans/' + P1 + '/editors/' + C);
@@ -159,7 +165,9 @@ function client(base) {
   check('le droit de modifier ne montre pas un plan non publie (404)', r.status === 404, r);
   await alice('PUT', '/api/plans/' + P9 + '/published', { published: true });
   r = await bob('PUT', '/api/plans/' + P9, plan('Bob', { rev: rev9 }));
-  check('plan publie : un professeur sans le droit reste en lecture seule (403)', r.status === 403, r);
+  check('plan publie par l admin : un professeur reste en lecture seule (403)', r.status === 403, r);
+  r = await bob('GET', '/api/plans');
+  check('... et la liste le signale comme plan d admin', r.data.some(p => p.id === P9 && p.owner_admin === true), r.data);
   r = await carol('GET', '/api/plans/' + P9); rev9 = r.data.updated_at;
   r = await carol('PUT', '/api/plans/' + P9, plan('Plan commun, revu par Carol', { rev: rev9 }));
   check('plan publie : Carol, qui a le droit, le modifie', r.status === 200, r);

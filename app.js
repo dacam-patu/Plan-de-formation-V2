@@ -119,7 +119,9 @@ async function cloudLoad(){
     p.name=row.name||p.name;
     DB.plans[row.id]=p; DB.order.push(row.id);
     DB.meta[row.id]={owner:row.owner,published:!!row.published,
-                     canEdit:(row.owner===me.id||me.role==='admin'||!!row.shared||(canEditPublished()&&!!row.published)),
+                     ownerAdmin:!!row.owner_admin,
+                     /* publié par un professeur : ouvert à tous ; publié par un admin : lecture seule sauf droit donné */
+                     canEdit:(row.owner===me.id||me.role==='admin'||!!row.shared||(!!row.published&&(!row.owner_admin||canEditPublished()))),
                      shared:!!row.shared,isNew:false,rev:row.updated_at||null};
   });
   if(!DB.order.length && canCreate()){   // premier usage : on crée le plan exemple
@@ -1143,7 +1145,9 @@ function openShareManager(){
         visBtn.textContent = m.published ? "🔒 Rendre privé" : "🌍 Publier";
         visBtn.className   = m.published ? "" : "primary";
         visTxt.textContent = m.published
-          ? "Publié : tous les comptes peuvent le consulter (en lecture seule)."
+          ? ((m.ownerAdmin!=null ? m.ownerAdmin : (m.owner===me.id && me.role==="admin"))
+              ? "Publié : tous les comptes peuvent le consulter (en lecture seule) et le dupliquer."
+              : "Publié : tous les professeurs peuvent le consulter ET le modifier.")
           : "Privé : seuls vous et les co-éditeurs ci-dessous y ont accès.";
       };
       visBtn.onclick=async()=>{ visBtn.disabled=true; await setPublished(id,!m.published); visBtn.disabled=false; paintVis(); render(); };
@@ -1234,7 +1238,7 @@ function openAdminPanel(){
       body.appendChild(buildInviteBlock(data));
       const sepC=document.createElement("div"); sepC.style.cssText="height:1px;background:var(--line);margin:16px 0 14px"; body.appendChild(sepC);
       const info=document.createElement("div"); info.className="hint"; info.style.margin="0 0 10px";
-      info.textContent=data.length+" compte(s). Choisissez le rôle de chacun. Un professeur consulte les plans publiés et peut créer les siens (plan vierge, ou copie d'un plan) ; cochez la case pour lui permettre en plus de modifier les plans publiés par d'autres :"; body.appendChild(info);
+      info.textContent=data.length+" compte(s). Choisissez le rôle de chacun. Un professeur crée ses plans (invisibles des autres tant qu'il ne les publie pas) ; une fois publiés, ses collègues peuvent les modifier. Les plans d'un administrateur restent en lecture seule : cochez la case pour permettre à un professeur de les modifier quand même :"; body.appendChild(info);
       const list=document.createElement("div"); list.className="list";
       data.forEach(u=>{
         const row=document.createElement("div"); row.className="trow";
@@ -1262,7 +1266,7 @@ function openAdminPanel(){
             toast("Droits mis à jour : "+(u.full_name||u.email)+" (pris en compte à sa prochaine ouverture du site)");
             if(u.id===me.id){ me.can_create=d.can_create; me.can_edit=d.can_edit; updateUserBar(); } };
           l.append(cb,document.createTextNode(txt)); return l; };
-        rights.append(mkBox("can_edit","Modifier les plans publiés"));
+        rights.append(mkBox("can_edit","Modifier les plans des administrateurs"));
         const paintRights=()=>{ rights.style.display = u.role==="admin" ? "none" : "flex"; };   // un admin a tous les droits
         paintRights(); sel.addEventListener("change",()=>setTimeout(paintRights,600));
         who.appendChild(rights);

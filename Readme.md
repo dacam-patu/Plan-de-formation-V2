@@ -108,7 +108,8 @@ Plan de formation V2/
 - Un plan qu'un collègue vous a ouvert affiche le badge **👥 Partagé avec vous**.
 - **Panneau admin** (⋯ → *Administration*) : liste des comptes, changement de rôle, logo de l'établissement, messagerie.
 - **Droits des professeurs** (panneau admin) : un professeur consulte les plans publiés et peut créer les siens
-  (plan vierge, modèle, ou **copie** d'un plan). Un admin peut lui donner en plus « Modifier les plans publiés ».
+  (plan vierge, modèle, ou **copie** d'un plan). Son plan reste privé tant qu'il ne le publie pas ; publié, ses collègues peuvent le modifier.
+  Les plans d'un admin restent en lecture seule, sauf pour qui reçoit « Modifier les plans des administrateurs ».
   Le partage d'un plan précis avec un collègue (⋯ → Partage et droits) existe toujours.
 - **Nouveau plan sur 1, 2 ou 3 ans** : 2 ans pour un BTS, 3 ans pour un bac pro (Seconde TNE, Première MELEC,
   Terminale MELEC), avec un modèle de lignes « Bac pro MELEC » (pôles d'activités, compétences, unités générales).

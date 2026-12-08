@@ -123,14 +123,16 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     if (!UUID.test(id)) throw new HttpError(400, 'Identifiant de plan invalide.');
     const rows = await q(
       `select p.owner, p.published,
+              coalesce((select u.role = 'admin' from users u where u.id = p.owner), false) as owner_admin,
               exists(select 1 from plan_editors e where e.plan_id = p.id and e.user_id = $2) as shared
          from plans p where p.id = $1`, [id, me.id]);
     const r = rows[0];
     if (!r) return null;
     const owner = r.owner === me.id || me.role === 'admin';
-    /* Modifier : le propriétaire, un admin, un co-éditeur désigné, ou un professeur
-       à qui un admin a donné le droit de modifier les plans publiés. */
-    const edit = owner || r.shared || (me.can_edit === true && r.published);
+    /* Modifier : le propriétaire, un admin, un co-éditeur désigné. Un plan publié par un
+       professeur est ouvert à tous les comptes ; un plan publié par un admin reste en
+       lecture seule, sauf pour qui a reçu d'un admin le droit de modifier les plans publiés. */
+    const edit = owner || r.shared || (r.published && (!r.owner_admin || me.can_edit === true));
     return { owner, edit, view: edit || r.published };
   }
   /* Un plan qu'on n'a pas le droit de voir est indiscernable d'un plan inexistant. */
@@ -287,6 +289,7 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     /* ---- plans ---- */
     ['GET', /^\/plans$/, 'user', async ({ me }) =>
       q(`select p.id, p.owner, p.name, p.data, p.published, ${REV},
+                coalesce((select u.role = 'admin' from users u where u.id = p.owner), false) as owner_admin,
                 (e.user_id is not null) as shared
            from plans p
            left join plan_editors e on e.plan_id = p.id and e.user_id = $1

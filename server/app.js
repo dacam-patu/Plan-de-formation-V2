@@ -3,9 +3,10 @@
    ----------------------------------------------------------------------------
    Remplace Supabase : comptes, sessions, plans, partage, réglages.
    Les règles d'accès autrefois écrites en RLS sont appliquées ici :
-     - voir un plan     : propriétaire, co-éditeur, admin, ou plan publié
-     - modifier un plan : propriétaire, co-éditeur, admin
-     - supprimer / publier / gérer les co-éditeurs : propriétaire, admin
+     - voir un plan     : propriétaire, admin, collègue qui y a un rôle, ou plan publié
+     - modifier un plan : selon le rôle reçu sur ce plan (voir droits.js) —
+                          contributeur, éditeur, responsable ; propriétaire et admin
+     - supprimer / publier / gérer les rôles : responsable, propriétaire, admin
      - rôles, logo et messagerie : admin
    `createApp` reçoit une fonction `query(sql, params)` : le vrai serveur lui
    passe PostgreSQL (index.js), les tests une base en mémoire.
@@ -15,6 +16,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
+const { ROLES, NIVEAU, fusionEditeur, fusionContributeur } = require('./droits.js');
 
 const COOKIE = 'pdf_session';
 const SESSION_DAYS = 30;
@@ -123,17 +125,16 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     if (!UUID.test(id)) throw new HttpError(400, 'Identifiant de plan invalide.');
     const rows = await q(
       `select p.owner, p.published,
-              coalesce((select u.role = 'admin' from users u where u.id = p.owner), false) as owner_admin,
-              exists(select 1 from plan_editors e where e.plan_id = p.id and e.user_id = $2) as shared
+              (select e.role from plan_editors e where e.plan_id = p.id and e.user_id = $2) as role
          from plans p where p.id = $1`, [id, me.id]);
     const r = rows[0];
     if (!r) return null;
-    const owner = r.owner === me.id || me.role === 'admin';
-    /* Modifier : le propriétaire, un admin, un co-éditeur désigné. Un plan publié par un
-       professeur est ouvert à tous les comptes ; un plan publié par un admin reste en
-       lecture seule, sauf pour qui a reçu d'un admin le droit de modifier les plans publiés. */
-    const edit = owner || r.shared || (r.published && (!r.owner_admin || me.can_edit === true));
-    return { owner, edit, view: edit || r.published };
+    /* Niveau sur ce plan : 3 responsable (d'office pour le propriétaire et les admins),
+       2 éditeur, 1 contributeur, 0 lecteur. Publier un plan le montre à tous les comptes,
+       en lecture seule : pour le modifier, il faut y avoir reçu un rôle. */
+    const sien = r.owner === me.id || me.role === 'admin';
+    const niveau = sien ? 3 : (r.role in NIVEAU ? NIVEAU[r.role] : -1);
+    return { niveau, owner: niveau >= 3, edit: niveau >= 1, view: niveau >= 0 || r.published };
   }
   /* Un plan qu'on n'a pas le droit de voir est indiscernable d'un plan inexistant. */
   async function requirePlan(id, me, level) {
@@ -290,7 +291,7 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     ['GET', /^\/plans$/, 'user', async ({ me }) =>
       q(`select p.id, p.owner, p.name, p.data, p.published, ${REV},
                 coalesce((select u.role = 'admin' from users u where u.id = p.owner), false) as owner_admin,
-                (e.user_id is not null) as shared
+                (e.user_id is not null) as shared, e.role as role
            from plans p
            left join plan_editors e on e.plan_id = p.id and e.user_id = $1
           where $2 or p.published or p.owner = $1 or e.user_id is not null
@@ -324,7 +325,21 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     ['PUT', /^\/plans\/([^/]+)$/, 'user', async ({ me, params, body }) => {
       const a = await requirePlan(params[0], me, 'edit');
       const f = planFields(body);
-      const rev = body.rev == null ? null : String(body.rev);
+      let rev = body.rev == null ? null : String(body.rev);
+      if (a.niveau < 3) {
+        /* Contributeur ou éditeur : on repart de la version en base et on n'y reporte
+           que ce que le rôle autorise (droits.js). Le nom du plan ne change pas. */
+        const cur = (await q(`select name, data, ${REV} from plans where id = $1`, [params[0]]))[0];
+        if (!cur) throw new HttpError(404, 'Plan introuvable.');
+        if (rev !== null && rev !== cur.updated_at) {
+          if (Number.isNaN(Date.parse(rev))) throw new HttpError(400, 'Version du plan illisible.');
+          throw new HttpError(409, 'Ce plan a été modifié par quelqu\'un d\'autre.');
+        }
+        const ancien = cur.data && typeof cur.data === 'object' ? cur.data : {};
+        const fusion = a.niveau === 2 ? fusionEditeur(ancien, body.data) : fusionContributeur(ancien, body.data, me.email);
+        if (!fusion) throw new HttpError(403, "Votre adresse e-mail n'est rattachée à aucun professeur de ce plan : demandez au responsable du plan de l'ajouter dans « Professeurs ».");
+        f.name = cur.name; f.data = JSON.stringify(fusion); rev = cur.updated_at;
+      }
       const rows = await q(
         `update plans
             set name = $2, data = $3::jsonb,
@@ -348,7 +363,7 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     ['DELETE', /^\/plans\/([^/]+)$/, 'user', async ({ me, params }) => {
       const a = await planAccess(params[0], me);
       if (!a || !a.view) return { ok: true };                    // déjà supprimé : rien à faire
-      if (!a.owner) throw new HttpError(403, 'Seul le propriétaire du plan (ou un admin) peut le supprimer.');
+      if (!a.owner) throw new HttpError(403, 'Seul un responsable du plan (ou un admin) peut le supprimer.');
       await q(`delete from plans where id = $1`, [params[0]]);
       return { ok: true };
     }],
@@ -356,14 +371,18 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     /* ---- co-éditeurs ---- */
     ['GET', /^\/plans\/([^/]+)\/editors$/, 'user', async ({ me, params }) => {
       await requirePlan(params[0], me, 'owner');
-      return (await q(`select user_id from plan_editors where plan_id = $1`, [params[0]])).map(r => r.user_id);
+      return q(`select user_id, role from plan_editors where plan_id = $1`, [params[0]]);
     }],
 
-    ['PUT', /^\/plans\/([^/]+)\/editors\/([^/]+)$/, 'user', async ({ me, params }) => {
+    /* Donne (ou change) le rôle d'un collègue sur ce plan. Sans rôle précisé : éditeur. */
+    ['PUT', /^\/plans\/([^/]+)\/editors\/([^/]+)$/, 'user', async ({ me, params, body }) => {
       await requirePlan(params[0], me, 'owner');
       if (!UUID.test(params[1])) throw new HttpError(400, 'Identifiant de compte invalide.');
+      const role = body && body.role !== undefined ? body.role : 'editeur';
+      if (!ROLES.includes(role)) throw new HttpError(400, 'Rôle invalide.');
       try {
-        await q(`insert into plan_editors (plan_id, user_id) values ($1, $2) on conflict do nothing`, params);
+        await q(`insert into plan_editors (plan_id, user_id, role) values ($1, $2, $3)
+                 on conflict (plan_id, user_id) do update set role = excluded.role`, [params[0], params[1], role]);
       } catch (e) {
         if (e.code === '23503') throw new HttpError(404, 'Compte introuvable.');
         throw e;

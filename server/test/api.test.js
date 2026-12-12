@@ -128,8 +128,7 @@ function client(base) {
   check('Carol voit le plan publie, non partage', r.data.length === 1 && r.data[0].shared === false, r);
   check('... avec l indication que son proprietaire n est pas admin', r.data[0].owner_admin === false, r.data[0]);
   r = await carol('PUT', '/api/plans/' + P1, plan('Revu par Carol', { rev: rev3 }));
-  check('plan publie par un professeur : une collegue peut le modifier', r.status === 200, r);
-  rev3 = r.data.updated_at;
+  check('plan publie : une collegue sans role reste en lecture seule (403)', r.status === 403, r);
   r = await carol('DELETE', '/api/plans/' + P1);
   check('... sans pouvoir le supprimer (403)', r.status === 403, r);
   r = await carol('PUT', '/api/plans/' + P1 + '/published', { published: false });
@@ -139,13 +138,13 @@ function client(base) {
   r = await bob('PUT', '/api/plans/' + P1 + '/editors/' + C);
   check('Bob autorise Carol', r.status === 200, r);
   r = await bob('GET', '/api/plans/' + P1 + '/editors');
-  check('la liste des co-editeurs contient Carol', r.data.length === 1 && r.data[0] === C, r);
+  check('la liste des roles contient Carol, editrice par defaut', r.data.length === 1 && r.data[0].user_id === C && r.data[0].role === 'editeur', r);
   r = await carol('GET', '/api/plans');
-  check('le plan apparait partage pour Carol', r.data[0].shared === true, r);
+  check('le plan apparait partage pour Carol, avec son role', r.data[0].shared === true && r.data[0].role === 'editeur', r);
   r = await carol('PUT', '/api/plans/' + P1, plan('Carol v3', { rev: rev3, published: false }));
   check('Carol peut maintenant enregistrer', r.status === 200, r);
   r = await bob('GET', '/api/plans/' + P1);
-  check('... sans pouvoir depublier le plan', r.data.name === 'Carol v3' && r.data.published === true, r.data);
+  check('... sans pouvoir depublier ni renommer le plan', r.data.name === 'Bob v2' && r.data.published === true, r.data);
   r = await carol('DELETE', '/api/plans/' + P1);
   check('une co-editrice ne peut pas supprimer (403)', r.status === 403, r);
   r = await bob('DELETE', '/api/plans/' + P1 + '/editors/' + C);
@@ -156,29 +155,106 @@ function client(base) {
   r = await bob('GET', '/api/plans');
   check('l admin peut supprimer le plan d un autre', r.status === 200 && r.data.length === 0, r);
 
-  console.log('\n[4 bis] Droit de modifier les plans publies');
+  console.log('\n[4 bis] Roles sur un plan : lecteur, contributeur, editeur, responsable');
   const P9 = '99999999-9999-4999-8999-999999999999';
-  r = await alice('POST', '/api/plans', plan('Plan commun', { id: P9 }));
+  const contenu = () => ({
+    name: 'Plan commun', font: '', teachers: [{ id: 't-bob', name: 'Bob', email: 'Bob@ex.fr' }, { id: 't-autre', name: 'Autre' }],
+    years: [{
+      label: '1re annee', semesters: ['S1', 'S2'], weeks: [{ week: 36 }, { week: 37 }, { week: 38 }],
+      rows: [
+        { id: 'r1', label: 'Ligne 1', activities: [{ id: 'a-bob', text: 'Cours de Bob', start: 0, end: 0, teachers: ['t-bob'] }, { id: 'a-autre', text: 'Cours d un autre', start: 1, end: 1, teachers: ['t-autre'] }] },
+        { id: 'r2', label: 'Ligne 2', activities: [] }
+      ],
+      bands: [{ id: 'b1', text: 'Stage', start: 2, end: 2 }]
+    }]
+  });
+  const lire = async () => (await alice('GET', '/api/plans/' + P9)).data;
+  const acts = d => d.data.years[0].rows.map(l => l.activities.map(x => x.id + ':' + x.text));
+  r = await alice('POST', '/api/plans', { id: P9, name: 'Plan commun', data: contenu() });
   let rev9 = r.data.updated_at;
-  await alice('PUT', '/api/users/' + C + '/rights', { can_create: false, can_edit: true });
-  r = await carol('PUT', '/api/plans/' + P9, plan('Carol', { rev: rev9 }));
-  check('le droit de modifier ne montre pas un plan non publie (404)', r.status === 404, r);
-  await alice('PUT', '/api/plans/' + P9 + '/published', { published: true });
-  r = await bob('PUT', '/api/plans/' + P9, plan('Bob', { rev: rev9 }));
-  check('plan publie par l admin : un professeur reste en lecture seule (403)', r.status === 403, r);
-  r = await bob('GET', '/api/plans');
-  check('... et la liste le signale comme plan d admin', r.data.some(p => p.id === P9 && p.owner_admin === true), r.data);
-  r = await carol('GET', '/api/plans/' + P9); rev9 = r.data.updated_at;
-  r = await carol('PUT', '/api/plans/' + P9, plan('Plan commun, revu par Carol', { rev: rev9 }));
-  check('plan publie : Carol, qui a le droit, le modifie', r.status === 200, r);
-  r = await carol('DELETE', '/api/plans/' + P9);
-  check('... mais ne peut pas le supprimer (403)', r.status === 403, r);
-  r = await carol('PUT', '/api/plans/' + P9 + '/published', { published: false });
-  check('... ni le depublier (403)', r.status === 403, r);
-  await alice('PUT', '/api/users/' + C + '/rights', { can_create: false, can_edit: false });
+  r = await alice('PUT', '/api/plans/' + P9 + '/editors/' + B, { role: 'chef' });
+  check('un role inconnu est refuse (400)', r.status === 400, r);
+
+  /* lecteur */
+  await alice('PUT', '/api/plans/' + P9 + '/editors/' + C, { role: 'lecteur' });
+  r = await carol('GET', '/api/plans');
+  check('lectrice : elle voit le plan prive', r.data.some(p => p.id === P9 && p.role === 'lecteur'), r.data);
+  r = await carol('PUT', '/api/plans/' + P9, { name: 'x', data: contenu(), rev: rev9 });
+  check('lectrice : elle ne peut pas enregistrer (403)', r.status === 403, r);
+
+  /* contributeur : Bob, professeur « t-bob » du plan par son adresse e-mail */
+  await alice('PUT', '/api/plans/' + P9 + '/editors/' + C, { role: 'contributeur' });
+  r = await carol('PUT', '/api/plans/' + P9, { name: 'x', data: contenu(), rev: rev9 });
+  check('contributrice absente des professeurs du plan : refus explique (403)', r.status === 403 && /professeur/.test(r.data.error || ''), r);
+  await alice('PUT', '/api/plans/' + P9 + '/editors/' + B, { role: 'contributeur' });
+  let d = contenu();
+  d.years[0].rows[0].activities[0].text = 'Cours de Bob, revu';                  // la sienne : permis
+  d.years[0].rows[0].activities[1].text = 'PIRATE';                              // celle d'un autre : ignore
+  d.years[0].rows[1].activities.push({ id: 'a-neuf', text: 'Nouvelle a Bob', start: 2, end: 2, teachers: ['t-bob'] });
+  d.years[0].rows[1].activities.push({ id: 'a-intrus', text: 'Sans prof', start: 0, end: 0 });
+  d.years[0].rows[0].label = 'RENOMMEE'; d.years[0].weeks.pop(); d.teachers[1].email = 'bob@ex.fr';
+  d.years[0].bands = [];
+  r = await bob('PUT', '/api/plans/' + P9, { name: 'Renomme par Bob', data: d, rev: rev9 });
+  check('contributeur : son enregistrement passe', r.status === 200, r);
+  let v = await lire(); rev9 = v.updated_at;
+  check('... sa sequence est modifiee, sa nouvelle sequence ajoutee', JSON.stringify(acts(v)) === JSON.stringify([['a-bob:Cours de Bob, revu', 'a-autre:Cours d un autre'], ['a-neuf:Nouvelle a Bob']]), acts(v));
+  check('... les lignes, semaines, bandes, professeurs et le nom sont intacts',
+    v.name === 'Plan commun' && v.data.years[0].rows[0].label === 'Ligne 1' && v.data.years[0].weeks.length === 3
+    && v.data.years[0].bands.length === 1 && !v.data.teachers[1].email, v);
+  d = JSON.parse(JSON.stringify(v.data));
+  d.years[0].rows[1].activities.push(d.years[0].rows[0].activities.shift());    // il deplace la sienne en ligne 2
+  d.years[0].rows[0].activities = [];                                            // et tente de supprimer celle d'un autre
+  d.years[0].rows[1].activities = d.years[0].rows[1].activities.filter(x => x.id !== 'a-neuf');   // supprime la sienne
+  r = await bob('PUT', '/api/plans/' + P9, { name: 'x', data: d, rev: rev9 });
+  v = await lire(); rev9 = v.updated_at;
+  check('contributeur : il deplace et supprime ses sequences, pas celles des autres', JSON.stringify(acts(v)) === JSON.stringify([['a-autre:Cours d un autre'], ['a-bob:Cours de Bob, revu']]), acts(v));
+  r = await bob('PUT', '/api/plans/' + P9, { name: 'x', data: d, rev: '2020-01-01T00:00:00.000000Z' });
+  check('contributeur : une version perimee est refusee (409)', r.status === 409, r);
+  r = await bob('DELETE', '/api/plans/' + P9);
+  check('contributeur : il ne peut pas supprimer le plan (403)', r.status === 403, r);
+
+  /* editeur */
+  await alice('PUT', '/api/plans/' + P9 + '/editors/' + B, { role: 'editeur' });
+  d = JSON.parse(JSON.stringify(v.data));
+  d.years[0].rows[0].activities[0].text = 'Corrige par l editeur';
+  d.years[0].bands.push({ id: 'b2', text: 'Examens', start: 0, end: 0 });
+  d.teachers.push({ id: 't3', name: 'Nouveau' }); d.font = 'Georgia';
+  d.years[0].rows.pop(); d.years[0].rows[0].label = 'RENOMMEE'; d.years[0].weeks = []; d.years.push({ label: 'en trop', weeks: [], rows: [] });
+  r = await bob('PUT', '/api/plans/' + P9, { name: 'Renomme', data: d, rev: rev9 });
+  v = await lire(); rev9 = v.updated_at;
+  check('editeur : il modifie sequences, bandes, professeurs et police', r.status === 200 && acts(v)[0][0] === 'a-autre:Corrige par l editeur'
+    && v.data.years[0].bands.length === 2 && v.data.teachers.length === 3 && v.data.font === 'Georgia', v);
+  check('... mais ni les lignes, ni les semaines, ni les annees, ni le nom', v.name === 'Plan commun' && v.data.years.length === 1
+    && v.data.years[0].rows.length === 2 && v.data.years[0].rows[0].label === 'Ligne 1' && v.data.years[0].weeks.length === 3
+    && acts(v)[1][0] === 'a-bob:Cours de Bob, revu', v);
+  r = await bob('GET', '/api/plans/' + P9 + '/editors');
+  check('editeur : il ne gere pas les roles (403)', r.status === 403, r);
+
+  /* responsable */
+  await alice('PUT', '/api/plans/' + P9 + '/editors/' + B, { role: 'responsable' });
+  d = JSON.parse(JSON.stringify(v.data)); d.years[0].rows.pop(); d.years[0].weeks.pop();
+  r = await bob('PUT', '/api/plans/' + P9, { name: 'Plan commun 2', data: d, rev: rev9 });
+  v = await lire();
+  check('responsable : il change les lignes, les semaines et le nom', r.status === 200 && v.name === 'Plan commun 2' && v.data.years[0].rows.length === 1 && v.data.years[0].weeks.length === 2, v);
+  r = await bob('PUT', '/api/plans/' + P9 + '/editors/' + C, { role: 'editeur' });
+  check('responsable : il donne un role a une collegue', r.status === 200, r);
+  r = await bob('PUT', '/api/plans/' + P9 + '/published', { published: true });
+  check('responsable : il publie le plan', r.status === 200, r);
+  await bob('DELETE', '/api/plans/' + P9 + '/editors/' + C);
   r = await carol('GET', '/api/plans/' + P9);
-  r = await carol('PUT', '/api/plans/' + P9, plan('Encore', { rev: r.data.updated_at }));
-  check('le droit retire, Carol repasse en lecture seule (403)', r.status === 403, r);
+  r = await carol('PUT', '/api/plans/' + P9, { name: 'x', data: d, rev: r.data.updated_at });
+  check('role retire sur un plan publie : lecture seule (403)', r.status === 403, r);
+  r = await bob('DELETE', '/api/plans/' + P9);
+  check('responsable : il peut supprimer le plan', r.status === 200 && (await lire()) && (await alice('GET', '/api/plans/' + P9)).status === 404, r);
+
+  /* reprise de l'ancien droit general can_edit */
+  r = await alice('POST', '/api/plans', plan('Ancien plan commun', { id: P9, published: true }));
+  await db.query(`update users set can_edit = true where id = $1`, [C]);
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8'));
+  r = await carol('GET', '/api/plans');
+  check('ancien droit « modifier les plans des admins » : repris en role d editeur', r.data.some(p => p.id === P9 && p.role === 'editeur'), r.data);
+  r = await carol('GET', '/api/me');
+  check('... et l ancien droit est eteint', r.data.user.can_edit === false, r.data);
   await alice('DELETE', '/api/plans/' + P9);
 
   console.log('\n[5] Administration');

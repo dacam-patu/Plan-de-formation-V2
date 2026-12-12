@@ -94,13 +94,37 @@ function savePref(){ try{ localStorage.setItem(PREF_KEY, JSON.stringify({current
 
 function canEditPlan(id){ const m=DB&&DB.meta&&DB.meta[id]; return !!(m && m.canEdit); }
 function canEditCurrent(){ return !!(plan && canEditPlan(DB.currentId)); }
+/* Rôle sur un plan, donné dans ⋯ → Partage et droits (le serveur applique les mêmes
+   règles, voir server/droits.js) :
+     0 lecteur       consulte seulement
+     1 contributeur  ne modifie que les séquences et bandes où il est le professeur
+     2 éditeur       tout le contenu, mais ni les semaines, ni les lignes, ni le nom
+     3 responsable   tout, partage et suppression compris (créateur du plan, admins) */
+const NIVEAU={lecteur:0,contributeur:1,editeur:2,responsable:3};
+const ROLES_PLAN=[
+  ["lecteur","Lecteur","consulte le plan, sans rien modifier"],
+  ["contributeur","Contributeur","ne modifie que les séquences où il est le professeur"],
+  ["editeur","Éditeur","modifie tout le contenu, sauf les semaines, les lignes et le partage"],
+  ["responsable","Responsable","peut tout faire : semaines, lignes, partage, suppression"]];
+const nomRole=r=>{ const x=ROLES_PLAN.find(z=>z[0]===r); return x?x[1]:""; };
+function planLevel(id){ const m=DB&&DB.meta&&DB.meta[id]; if(!m) return -1; return m.canEdit ? (m.level==null?3:m.level) : 0; }
+function curLevel(){ return plan ? planLevel(DB.currentId) : -1; }
+function canContent(){ return curLevel()>=2; }       // tout le contenu
+function canStructure(){ return curLevel()>=3; }     // semaines, lignes, nom
+/* Professeur(s) du plan qui portent l'adresse e-mail du compte connecté. */
+function myTeacherIds(){ const moi=String(me&&me.email||"").trim().toLowerCase();
+  return moi&&plan ? (plan.teachers||[]).filter(t=>String(t.email||"").trim().toLowerCase()===moi).map(t=>t.id) : []; }
+function isMine(b){ const ids=myTeacherIds(); return !!(b&&Array.isArray(b.teachers)&&b.teachers.some(id=>ids.includes(id))); }
+function canEditBlock(b){ const n=curLevel(); return n>=2 || (n===1 && isMine(b)); }
+function refuseStructure(quoi){ if(canStructure()) return false;
+  toast(canEditCurrent() ? "Votre rôle ("+nomRole(DB.meta[DB.currentId].role||"")+") ne permet pas de modifier "+quoi+"." : "Lecture seule : "+quoi+" ne peuvent pas être modifiés."); return true; }
+function refuseContent(quoi){ if(curLevel()!==1) return false;
+  toast("Votre rôle (Contributeur) ne permet pas de modifier "+quoi+"."); return true; }
 /* Tout compte connecté peut créer un plan (vierge, d'après un modèle, ou en dupliquant
-   un plan) : il en est alors le propriétaire. Modifier les plans publiés par d'autres
-   demande en revanche un droit donné par un admin (⋯ → Administration). */
+   un plan) : il en est alors le propriétaire, donc le responsable. */
 function canCreate(){ return !!me; }
-function canEditPublished(){ return !!(me && (me.role==='admin' || me.can_edit)); } // modifier les plans publiés
 function refuseCreate(){ if(canCreate()) return false; toast("Connectez-vous pour créer un plan."); return true; }
-function isOwnerOrAdmin(id){ const m=DB.meta&&DB.meta[id]; return !!(m && (m.owner===me.id || (me&&me.role==='admin'))); }
+function isOwnerOrAdmin(id){ return planLevel(id)>=3; }   // responsable du plan : son créateur, un admin, ou qui en a reçu le rôle
 
 async function cloudLoad(){
   DB={order:[],plans:{},meta:{},currentId:null,library:[]};
@@ -118,10 +142,12 @@ async function cloudLoad(){
     let p; try{ p=normalizePlan(row.data && row.data.years ? row.data : {years:[]}); }catch(e){ return; }
     p.name=row.name||p.name;
     DB.plans[row.id]=p; DB.order.push(row.id);
+    /* Un plan publié est visible de tous en lecture seule ; modifier demande un rôle sur ce plan. */
+    const sien=row.owner===me.id||me.role==='admin';
+    const level= sien ? 3 : (Object.hasOwn(NIVEAU,row.role||"") ? NIVEAU[row.role] : 0);
     DB.meta[row.id]={owner:row.owner,published:!!row.published,
                      ownerAdmin:!!row.owner_admin,
-                     /* publié par un professeur : ouvert à tous ; publié par un admin : lecture seule sauf droit donné */
-                     canEdit:(row.owner===me.id||me.role==='admin'||!!row.shared||(!!row.published&&(!row.owner_admin||canEditPublished()))),
+                     level, role:sien?null:(row.role||null), canEdit:level>=1,
                      shared:!!row.shared,isNew:false,rev:row.updated_at||null};
   });
   if(!DB.order.length && canCreate()){   // premier usage : on crée le plan exemple
@@ -219,7 +245,7 @@ async function savePlanCloud(id){
   const {data,error,status}=await api('PUT','/plans/'+id,{name:p.name, data:p, published:!!m.published, rev:m.rev||null});
   if(status===409 || status===404){ await handleSaveConflict(id); return false; }   // modifié ou supprimé entre-temps
   if(status===403){   // droit de modification retiré : flushSaves abandonnera ce plan au prochain passage
-    m.canEdit=false; toast("Vous n'avez plus le droit de modifier ce plan."); render(); return false; }
+    m.canEdit=false; toast((error&&/professeur/.test(error.message||"")) ? error.message : "Vous n'avez plus le droit de modifier ce plan."); render(); return false; }
   if(error){ toast("Enregistrement impossible : "+error.message); return false; }
   m.rev=data.updated_at; cacheClear(id); return true;
 }
@@ -377,8 +403,64 @@ const TACHES=[
   {code:"T 8.5",label:"présenter et argumenter, y compris en langue anglaise, une offre à un client/utilisateur"}
 ];
 const TASK_TO_COMP={"T 5.2":["C1","C10"],"T 5.4":["C1","C3"],"T 3.1":["C2"],"T 4.1":["C2"],"T 4.2":["C2","C13","C18"],"T 4.3":["C2","C13","C17","C18"],"T 5.3":["C3"],"T 7.3":["C4"],"T 8.2":["C4","C12"],"T 8.3":["C4"],"T 8.4":["C4"],"T 8.5":["C4","C5","C10"],"T 1.1":["C5"],"T 1.2":["C5","C6","C8","C10"],"T 1.3":["C5","C6","C8"],"T 1.4":["C5"],"T 2.1":["C7","C9"],"T 2.2":["C11"],"T 5.1":["C12"],"T 5.5":["C12"],"T 3.2":["C13","C17"],"T 3.3":["C17"],"T 6.1":["C14"],"T 6.2":["C14"],"T 6.3":["C15"],"T 7.1":["C15","C16"],"T 7.2":["C15","C16"],"T 8.1":["C11"]};
-const compLabel=code=>{const c=COMPETENCES.find(x=>x.code===code);return c?c.code+" : "+c.label:code;};
-const tacheLabel=code=>{const t=TACHES.find(x=>x.code===code);return t?t.code+" : "+t.label:code;};
+/* ===== Référentiel Bac pro MELEC : arrêté publié au JO du 8 mars 2024 (annexes) =====
+   ep = épreuve qui évalue la compétence. CC1 à CC9 = compétences communes de la
+   seconde « Transitions numérique et énergétique » (TNE). Les liens tâche →
+   compétences viennent des fiches de compétences du référentiel. */
+const COMPETENCES_MELEC=[
+  {code:"C1",ep:"E2",label:"analyser les conditions de l'opération et son contexte"},
+  {code:"C2",ep:"E31",label:"organiser l'opération dans son contexte"},
+  {code:"C3",ep:"E2",label:"définir une installation à l'aide de solutions préétablies"},
+  {code:"C4",ep:"E31",label:"réaliser une installation de manière éco-responsable"},
+  {code:"C5",ep:"E31",label:"contrôler les grandeurs caractéristiques de l'installation"},
+  {code:"C6",ep:"E31",label:"régler, paramétrer les matériels de l'installation"},
+  {code:"C7",ep:"E31",label:"valider le fonctionnement de l'installation"},
+  {code:"C8",ep:"E32",label:"diagnostiquer un dysfonctionnement"},
+  {code:"C9",ep:"E32",label:"remplacer un matériel électrique"},
+  {code:"C10",ep:"E2",label:"exploiter les outils numériques dans le contexte professionnel"},
+  {code:"C11",ep:"E2",label:"compléter les documents liés aux opérations"},
+  {code:"C12",ep:"E31",label:"communiquer entre professionnels sur l'opération"},
+  {code:"C13",ep:"E31",label:"communiquer avec le client/usager sur l'opération"},
+  {code:"CC1",ep:"2nde TNE",label:"s'informer sur l'intervention ou sur la réalisation"},
+  {code:"CC2",ep:"2nde TNE",label:"organiser la réalisation ou l'intervention"},
+  {code:"CC3",ep:"2nde TNE",label:"analyser et exploiter les données"},
+  {code:"CC4",ep:"2nde TNE",label:"réaliser une installation ou une intervention"},
+  {code:"CC5",ep:"2nde TNE",label:"effectuer les opérations préalables"},
+  {code:"CC6",ep:"2nde TNE",label:"mettre en service"},
+  {code:"CC7",ep:"2nde TNE",label:"réaliser une opération de maintenance"},
+  {code:"CC8",ep:"2nde TNE",label:"renseigner les documents"},
+  {code:"CC9",ep:"2nde TNE",label:"communiquer avec le client et/ou l'usager"}
+];
+const TACHES_MELEC=[
+  {code:"T 1-1",label:"prendre connaissance du dossier relatif aux opérations à réaliser, le constituer pour une opération simple"},
+  {code:"T 1-2",label:"rechercher et expliquer les informations relatives aux opérations et aux conditions d'exécution"},
+  {code:"T 1-3",label:"vérifier et compléter si besoin la liste des matériels électriques, équipements et outillages nécessaires aux opérations"},
+  {code:"T 1-4",label:"répartir les tâches en fonction des habilitations, des certifications des équipiers et du planning des autres intervenants"},
+  {code:"T 2-1",label:"organiser le poste de travail"},
+  {code:"T 2-2",label:"implanter, poser, installer les matériels électriques"},
+  {code:"T 2-3",label:"câbler, raccorder les matériels électriques"},
+  {code:"T 2-4",label:"gérer les activités de son équipe"},
+  {code:"T 2-5",label:"coordonner son activité par rapport à celles des autres intervenants"},
+  {code:"T 2-6",label:"mener son activité de manière éco-responsable"},
+  {code:"T 3-1",label:"réaliser les vérifications, les réglages, les paramétrages, les essais nécessaires à la mise en service de l'installation"},
+  {code:"T 3-2",label:"participer à la réception technique et aux levées de réserves de l'installation"},
+  {code:"T 4-1",label:"réaliser une opération de maintenance préventive"},
+  {code:"T 4-2",label:"réaliser une opération de dépannage"},
+  {code:"T 5-1",label:"participer à la mise à jour du dossier technique de l'installation"},
+  {code:"T 5-2",label:"échanger sur le déroulement des opérations, expliquer le fonctionnement de l'installation à l'interne et à l'externe"},
+  {code:"T 5-3",label:"conseiller le client, lui proposer une prestation complémentaire, une modification ou une amélioration"}
+];
+const TASK_TO_COMP_MELEC={"T 1-1":["C1","C3","C10","C11","C12"],"T 1-2":["C1","C10","C12"],"T 1-3":["C2","C11"],"T 1-4":["C1","C2"],"T 2-1":["C2"],"T 2-2":["C4","C5"],"T 2-3":["C4","C5"],"T 2-4":["C2","C12"],"T 2-5":["C2","C12"],"T 2-6":["C2","C4"],"T 3-1":["C5","C6","C7"],"T 3-2":["C5","C6","C7"],"T 4-1":["C5","C7","C9"],"T 4-2":["C2","C5","C6","C7","C8","C9"],"T 5-1":["C10","C11","C12"],"T 5-2":["C10","C12","C13"],"T 5-3":["C13"]};
+/* Chaque plan suit un référentiel (plan.referentiel). Pour un plan plus ancien, qui
+   ne le précise pas, on le déduit de son nom. */
+const REFERENTIELS={
+  bts:  {nom:"BTS Électrotechnique", comps:COMPETENCES, taches:TACHES, liens:TASK_TO_COMP},
+  melec:{nom:"Bac pro MELEC", comps:COMPETENCES_MELEC, taches:TACHES_MELEC, liens:TASK_TO_COMP_MELEC}
+};
+function refKey(p){ return p&&Object.hasOwn(REFERENTIELS,p.referentiel) ? p.referentiel : (p&&/melec|bac\s*pro/i.test(p.name||"") ? "melec" : "bts"); }
+const refOf=p=>REFERENTIELS[refKey(p)];
+const compLabel=code=>{const c=refOf(plan).comps.find(x=>x.code===code);return c?c.code+" : "+c.label+(c.ep?" ("+c.ep+")":""):code;};
+const tacheLabel=code=>{const t=refOf(plan).taches.find(x=>x.code===code);return t?t.code+" : "+t.label:code;};
 
 /* =========================================================================
    RENDER
@@ -406,7 +488,8 @@ function applyPermissions(){
   const roB=$("#roBadge"); if(roB) roB.style.display = ro ? "" : "none";
   const roN=$("#roNotice"); if(roN) roN.style.display = ro ? "" : "none";     // explique quoi faire : dupliquer
   const pubB=$("#pubBadge"); if(pubB) pubB.style.display = (m && m.published) ? "" : "none";
-  const shB=$("#sharedBadge"); if(shB) shB.style.display = (m && m.shared) ? "" : "none";
+  const shB=$("#sharedBadge"); if(shB){ shB.style.display = (m && m.role) ? "" : "none";
+    if(m && m.role){ const x=ROLES_PLAN.find(z=>z[0]===m.role); shB.textContent="👥 Votre rôle : "+(x?x[1]:m.role); shB.title=x?("Sur ce plan, un "+x[1].toLowerCase()+" "+x[2]+"."):""; } }
   setSaveState(saveStateNow());   // réévalue aussi l'état « lecture seule »
 }
 
@@ -424,7 +507,7 @@ function renderTypography(){
   $("#fsVal").textContent = plan.fontSize||12;
 }
 function setPlanFontSize(v){
-  if(!plan) return;
+  if(!plan || refuseContent("la taille du texte")) return;
   plan.fontSize = Math.max(7, Math.min(28, v));
   persistDebounced(); renderTypography(); renderGrid();
 }
@@ -494,7 +577,7 @@ function renderGrid(){
   groupRuns(y.weeks.map(w=>w.semester)).forEach(run=>{
     const el=document.createElement("div");
     const semLabel = y.semesters[y.weeks[run.start].semester-1] || ("SEMESTRE "+y.weeks[run.start].semester);
-    el.className="hd sem "+(y.weeks[run.start].semester===1?"s1":"s2");
+    el.className="hd sem "+(y.weeks[run.start].semester===1?"s1":"s2")+(/^palier/i.test(semLabel)?" palier":"");
     el.style.gridColumn = `${2+run.start} / ${2+run.end+1}`;
     el.textContent = semLabel;
     grid.appendChild(el);
@@ -518,7 +601,7 @@ function renderGrid(){
     const grip=document.createElement("div");
     grip.className="colgrip"; grip.title="Glisser pour régler CETTE colonne (double-clic = largeur par défaut)";
     grip.addEventListener("mousedown",e=>startColResize(e,wi));
-    grip.addEventListener("dblclick",e=>{e.stopPropagation();delete plan.years[activeYear].weeks[wi].w;persistDebounced();renderGrid();toast("Colonne réinitialisée");});
+    grip.addEventListener("dblclick",e=>{e.stopPropagation();if(!canStructure())return;delete plan.years[activeYear].weeks[wi].w;persistDebounced();renderGrid();toast("Colonne réinitialisée");});
     el.appendChild(grip);
     grid.appendChild(el);
   });
@@ -531,7 +614,7 @@ function renderGrid(){
     lab.style.gridRow = `${4+ri}`;
     lab.innerHTML=(imgSrc(row.icon)?`<img class="rowicon" alt="" src="${imgSrc(row.icon)}">`:``)+`<span class="txt" title="Double-cliquez pour renommer">${esc(row.label||"")}</span>`;
     lab.querySelector(".txt").addEventListener("dblclick",e=>{e.stopPropagation();startLabelEdit(ri,e.currentTarget);});
-    if(editMode){
+    if(editMode && canStructure()){
       const m=document.createElement("button");
       m.className="icon ghost rowmenu"; m.textContent="⋯"; m.title="Options de la ligne";
       m.onclick=e=>{e.stopPropagation();openRowMenu(ri,m);};
@@ -540,7 +623,7 @@ function renderGrid(){
     const rgrip=document.createElement("div");
     rgrip.className="rowgrip"; rgrip.title="Glisser pour ajuster la hauteur (double-clic = auto)";
     rgrip.addEventListener("mousedown",e=>startRowResize(e,ri));
-    rgrip.addEventListener("dblclick",e=>{e.stopPropagation();delete plan.years[activeYear].rows[ri].height;persistDebounced();renderGrid();toast("Hauteur automatique");});
+    rgrip.addEventListener("dblclick",e=>{e.stopPropagation();if(!canStructure())return;delete plan.years[activeYear].rows[ri].height;persistDebounced();renderGrid();toast("Hauteur automatique");});
     lab.appendChild(rgrip);
     grid.appendChild(lab);
 
@@ -557,7 +640,8 @@ function renderGrid(){
     // activities
     row.activities.forEach((a,ai)=>{
       const el=document.createElement("div");
-      el.className="act"+(editMode?" editable":"");
+      const modifiable=editMode && canEditBlock(a);     // contributeur : seulement ses séquences
+      el.className="act"+(modifiable?" editable":"");
       el.style.gridRow=`${4+ri}`;
       el.style.gridColumn=`${2+clampW(y,a.start)} / ${2+clampW(y,a.end)+1}`;
       el.style.background=a.color||row.color;
@@ -584,7 +668,7 @@ function renderGrid(){
       }
       // la première ligne (Systèmes/Projets) reste toujours visible, même filtrée
       if(filterTeacher && ri!==0 && !(a.teachers&&a.teachers.includes(filterTeacher))) el.classList.add("dim");
-      if(editMode){ attachBlockDrag(el,"act",ri,ai); attachBlockResize(el,"act",ri,ai); }
+      if(modifiable){ attachBlockDrag(el,"act",ri,ai); attachBlockResize(el,"act",ri,ai); }
       grid.appendChild(el);
     });
   });
@@ -592,7 +676,9 @@ function renderGrid(){
   // bands (full height overlay across all subject rows)
   (y.bands||[]).forEach((b,bi)=>{
     const el=document.createElement("div");
-    el.className="band"+(editMode?" editable":"");
+    const modifiable=editMode && canEditBlock(b);
+    el.className="band"+(modifiable?" editable":"");
+    el.dataset.bande=bi;
     el.style.gridRow=`4 / ${4+S}`;
     el.style.gridColumn=`${2+clampW(y,b.start)} / ${2+clampW(y,b.end)+1}`;
     if(b.color){ el.style.background=b.color; el.style.borderStyle="solid"; el.style.color=textOn(b.color); }
@@ -609,8 +695,23 @@ function renderGrid(){
       el.appendChild(tb);
     }
     if(filterTeacher && !(b.teachers&&b.teachers.includes(filterTeacher))) el.classList.add("dim");
-    if(editMode){ attachBlockDrag(el,"band",null,bi); attachBlockResize(el,"band",null,bi); }
+    if(modifiable){ attachBlockDrag(el,"band",null,bi); attachBlockResize(el,"band",null,bi); }
     grid.appendChild(el);
+  });
+  orienterBandes(y);
+}
+
+/* Texte d'une bande : à l'horizontale dès qu'elle est assez large pour sa taille de
+   police, à la verticale sinon (bande d'une seule semaine, par exemple).
+   largeur = largeur imposée à toutes les colonnes (impression) ; sinon celle de l'écran. */
+function bandeHorizontale(largeurPx, taille){ return largeurPx >= 13*(taille||12); }
+function orienterBandes(y, largeur){
+  const z=zoom/100, base=plan.colWidth||48;
+  document.querySelectorAll("#grid .band").forEach(el=>{
+    const b=(y.bands||[])[+el.dataset.bande]; if(!b) return;
+    let px=0;
+    for(let i=clampW(y,b.start); i<=clampW(y,b.end); i++) px += largeur || (y.weeks[i].w||base)*z;
+    el.classList.toggle("horiz", bandeHorizontale(px, b.size||plan.fontSize));
   });
 }
 
@@ -623,6 +724,7 @@ function colTemplate(y){
 function applyColWidths(){
   const y=plan.years[activeYear];
   $("#grid").style.gridTemplateColumns=`var(--label-w) ${colTemplate(y)}`;
+  orienterBandes(y);
 }
 function groupRuns(arr){
   const runs=[]; let s=0;
@@ -884,6 +986,7 @@ function clearSelection(){ document.querySelectorAll(".bgcell.sel").forEach(c=>c
    ========================================================================= */
 function startColResize(e, wi){
   e.preventDefault(); e.stopPropagation();
+  if(!canStructure()) return;
   const grip=e.currentTarget; grip.classList.add("drag");
   const y=plan.years[activeYear], z=zoom/100, startX=e.clientX;
   const startW=(y.weeks[wi].w)||(plan.colWidth||48);
@@ -900,6 +1003,7 @@ function startColResize(e, wi){
 }
 function startRowResize(e,ri){
   e.preventDefault(); e.stopPropagation();
+  if(!canStructure()) return;
   const grip=e.currentTarget; grip.classList.add("drag");
   const row=plan.years[activeYear].rows[ri];
   const startY=e.clientY, startH=row.height || grip.parentElement.getBoundingClientRect().height;
@@ -918,6 +1022,7 @@ function applyRowHeights(){
 
 /* Édition en place de l'intitulé d'une ligne (double-clic) */
 function startLabelEdit(ri,span){
+  if(!canStructure()) return;
   if(span.classList.contains("editing")) return;
   span.classList.add("editing");
   span.setAttribute("contenteditable","true");
@@ -1022,6 +1127,7 @@ function extractEmails(txt){
   return [...new Set(found.map(e=>e.toLowerCase().replace(/^[.:]+|[.:]+$/g,"")))];
 }
 function openTeacherManager(){
+  if(refuseContent("la liste des professeurs")) return;
   openModal("👤 Professeurs", (body,foot,close)=>{
     const draw=()=>{
       body.innerHTML="";
@@ -1110,17 +1216,17 @@ function openLibraryManager(){
 /* =========================================================================
    PARTAGE D'UN PLAN — visibilité + droits de modification
    -------------------------------------------------------------------------
-   Deux niveaux, volontairement distincts :
-   • Publier      : tous les comptes VOIENT le plan, personne ne peut le modifier.
-   • Co-éditeurs  : les personnes cochées peuvent MODIFIER le plan (table
-                    plan_editors). Les règles RLS appliquent ces droits côté
-                    serveur : cocher ici ne fait qu'écrire la ligne d'autorisation.
-   Réservé au propriétaire du plan (et aux admins).
+   Deux réglages, volontairement distincts :
+   • Publier : tous les comptes VOIENT le plan, en lecture seule.
+   • Rôles   : chaque collègue reçoit, sur ce plan, un rôle (ROLES_PLAN) qui dit
+               ce qu'il peut modifier (table plan_editors). Le serveur applique
+               ces rôles : choisir ici ne fait qu'écrire la ligne d'autorisation.
+   Réservé aux responsables du plan (son créateur, les admins, ou qui en a reçu le rôle).
    ========================================================================= */
 function openShareManager(){
   const id=DB.currentId, m=DB.meta&&DB.meta[id];
   if(!plan||!m){ toast("Aucun plan sélectionné."); return; }
-  if(!isOwnerOrAdmin(id)){ toast("Seul le propriétaire du plan (ou un admin) gère le partage."); return; }
+  if(!isOwnerOrAdmin(id)){ toast("Seul un responsable du plan (ou un admin) gère le partage."); return; }
   if(m.isNew){ toast("Enregistrez d'abord le plan (il n'existe pas encore en base)."); flushSaves(); return; }
 
   openModal("👥 Partage — « "+plan.name+" »", (body,foot,close)=>{
@@ -1130,7 +1236,8 @@ function openShareManager(){
       const [profRes,edRes]=await Promise.all([ api("GET","/users"), api("GET","/plans/"+id+"/editors") ]);
       const err=profRes.error||edRes.error;
       if(err){ body.innerHTML='<div class="auth-msg err">Erreur : '+esc(err.message)+'</div>'; return; }
-      const editors=new Set(edRes.data||[]);
+      const roles=new Map((edRes.data||[]).map(e=>[e.user_id,e.role]));
+      const emailsProfs=new Set((plan.teachers||[]).map(t=>String(t.email||"").trim().toLowerCase()).filter(Boolean));
       const people=(profRes.data||[]).filter(u=>u.id!==m.owner)    // le propriétaire a déjà tous les droits
         .sort((x,y)=>(x.full_name||x.email||"").localeCompare(y.full_name||y.email||"","fr"));
       body.innerHTML="";
@@ -1145,10 +1252,8 @@ function openShareManager(){
         visBtn.textContent = m.published ? "🔒 Rendre privé" : "🌍 Publier";
         visBtn.className   = m.published ? "" : "primary";
         visTxt.textContent = m.published
-          ? ((m.ownerAdmin!=null ? m.ownerAdmin : (m.owner===me.id && me.role==="admin"))
-              ? "Publié : tous les comptes peuvent le consulter (en lecture seule) et le dupliquer."
-              : "Publié : tous les professeurs peuvent le consulter ET le modifier.")
-          : "Privé : seuls vous et les co-éditeurs ci-dessous y ont accès.";
+          ? "Publié : tous les comptes peuvent le consulter (en lecture seule) et le dupliquer. Pour le modifier, il faut un rôle ci-dessous."
+          : "Privé : seuls vous et les collègues qui ont un rôle ci-dessous y ont accès.";
       };
       visBtn.onclick=async()=>{ visBtn.disabled=true; await setPublished(id,!m.published); visBtn.disabled=false; paintVis(); render(); };
       paintVis(); visRow.append(visBtn,visTxt); vis.appendChild(visRow); body.appendChild(vis);
@@ -1156,9 +1261,10 @@ function openShareManager(){
       const sep=document.createElement("div"); sep.style.cssText="height:1px;background:var(--line);margin:16px 0";
       body.appendChild(sep);
 
-      /* ---- Co-éditeurs ---- */
+      /* ---- Rôle de chaque collègue ---- */
       const lab=document.createElement("div"); lab.className="field";
-      lab.innerHTML='<label>Peuvent modifier ce plan</label>';
+      lab.innerHTML='<label>Rôle de chaque collègue sur ce plan</label><div class="hint" style="line-height:1.55">'+
+        ROLES_PLAN.map(r=>"<b>"+r[1]+"</b> : "+esc(r[2])).join("<br>")+"</div>";
       body.appendChild(lab);
       if(!people.length){
         const h=document.createElement("p"); h.className="hint";
@@ -1178,37 +1284,45 @@ function openShareManager(){
             const who=document.createElement("div"); who.style.cssText="flex:1;min-width:0";
             who.innerHTML="<b>"+esc(u.full_name||u.email)+"</b>"+(u.role==="admin"?' <span class="badge-role admin">Admin</span>':"")+
                           '<br><span class="hint" style="word-break:break-all">'+esc(u.email)+"</span>";
-            const chip=document.createElement("button");
-            const paint=()=>{ const on=editors.has(u.id);
-              chip.textContent = on ? "✓ Peut modifier" : "＋ Autoriser";
-              chip.className   = on ? "primary" : "";
-              chip.title       = on ? "Retirer le droit de modification" : "Autoriser cette personne à modifier le plan"; };
-            chip.onclick=async()=>{
-              chip.disabled=true;
-              if(editors.has(u.id)){
-                const {error}=await api("DELETE","/plans/"+id+"/editors/"+u.id);
-                if(error) toast("Échec : "+error.message); else { editors.delete(u.id); changed=true; }
-              } else {
-                const {error}=await api("PUT","/plans/"+id+"/editors/"+u.id);
-                if(error) toast("Échec : "+error.message); else { editors.add(u.id); changed=true; }
-              }
-              chip.disabled=false; paint();
-            };
-            paint();
-            if(u.role==="admin"){ chip.disabled=true; chip.title="Les administrateurs peuvent déjà tout modifier."; }
-            row.append(who,chip); list.appendChild(row);
+            /* Un contributeur est reconnu par son adresse e-mail dans la liste « Professeurs » du plan. */
+            const alerte=document.createElement("div"); alerte.className="hint"; alerte.style.cssText="color:#b45309;margin-top:4px";
+            const paintAlerte=()=>{ const manque = roles.get(u.id)==="contributeur" && !emailsProfs.has(String(u.email||"").toLowerCase());
+              alerte.style.display=manque?"":"none";
+              alerte.textContent=manque?"⚠️ Son adresse e-mail ne figure pas dans « Professeurs » de ce plan : ajoutez-la, sinon il ne pourra rien modifier.":""; };
+            who.appendChild(alerte);
+            const sel=document.createElement("select"); sel.style.width="160px";
+            if(u.role==="admin"){
+              const o=document.createElement("option"); o.textContent="Responsable (admin)"; sel.appendChild(o);
+              sel.disabled=true; sel.title="Les administrateurs peuvent déjà tout faire sur tous les plans.";
+            } else {
+              [["",m.published?"Lecture (plan publié)":"Aucun accès"],...ROLES_PLAN].forEach(([v,t])=>{ const o=document.createElement("option"); o.value=v; o.textContent=t; sel.appendChild(o); });
+              sel.value=roles.get(u.id)||"";
+              sel.onchange=async()=>{
+                const voulu=sel.value, avant=roles.get(u.id)||"";
+                sel.disabled=true;
+                const {error}= voulu ? await api("PUT","/plans/"+id+"/editors/"+u.id,{role:voulu})
+                                     : await api("DELETE","/plans/"+id+"/editors/"+u.id);
+                sel.disabled=false;
+                if(error){ toast("Échec : "+error.message); sel.value=avant; return; }
+                if(voulu) roles.set(u.id,voulu); else roles.delete(u.id);
+                changed=true; paintAlerte();
+                toast((u.full_name||u.email)+" : "+(voulu?nomRole(voulu):"plus de rôle sur ce plan"));
+              };
+            }
+            paintAlerte();
+            row.append(who,sel); list.appendChild(row);
           });
         };
         search.oninput=draw; draw();
       }
 
       const note=document.createElement("p"); note.className="hint"; note.style.marginTop="14px";
-      note.textContent="Une personne qui vient d'être autorisée doit recharger la page pour voir le plan passer en modifiable.";
+      note.textContent="Un collègue dont le rôle vient de changer doit recharger la page pour que ce soit pris en compte.";
       body.appendChild(note);
     })();
 
     const b=document.createElement("button"); b.className="primary"; b.textContent="Fermer";
-    b.onclick=()=>{ close(); if(changed) toast("Droits de partage mis à jour"); };
+    b.onclick=()=>{ close(); if(changed) toast("Rôles mis à jour"); };
     foot.appendChild(b);
   });
 }
@@ -1238,7 +1352,7 @@ function openAdminPanel(){
       body.appendChild(buildInviteBlock(data));
       const sepC=document.createElement("div"); sepC.style.cssText="height:1px;background:var(--line);margin:16px 0 14px"; body.appendChild(sepC);
       const info=document.createElement("div"); info.className="hint"; info.style.margin="0 0 10px";
-      info.textContent=data.length+" compte(s). Choisissez le rôle de chacun. Un professeur crée ses plans (invisibles des autres tant qu'il ne les publie pas) ; une fois publiés, ses collègues peuvent les modifier. Les plans d'un administrateur restent en lecture seule : cochez la case pour permettre à un professeur de les modifier quand même :"; body.appendChild(info);
+      info.textContent=data.length+" compte(s). Un administrateur peut tout faire sur tous les plans. Un professeur crée ses plans (invisibles des autres tant qu'il ne les publie pas) et consulte les plans publiés. Ce qu'un collègue peut modifier se règle plan par plan : ouvrez le plan, puis ⋯ (à côté de son nom) → « Partage et droits » :"; body.appendChild(info);
       const list=document.createElement("div"); list.className="list";
       data.forEach(u=>{
         const row=document.createElement("div"); row.className="trow";
@@ -1255,21 +1369,6 @@ function openAdminPanel(){
           u.role=nr; toast("Rôle mis à jour : "+(u.full_name||u.email));
           if(u.id===me.id){ me.role=nr; updateUserBar(); render(); }
         };
-        /* Droits d'un professeur : deux cases, enregistrées dès qu'on coche */
-        const rights=document.createElement("div"); rights.className="hint"; rights.style.cssText="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px";
-        const mkBox=(key,txt)=>{ const l=document.createElement("label"); l.style.cssText="display:flex;align-items:center;gap:5px;margin:0;font-weight:400;cursor:pointer";
-          const cb=document.createElement("input"); cb.type="checkbox"; cb.checked=!!u[key]; cb.style.cssText="width:15px;height:15px;flex:none;margin:0";
-          cb.onchange=async()=>{ const want={can_create:!!u.can_create, can_edit:!!u.can_edit, [key]:cb.checked};
-            const {data:d,error}=await api("PUT","/users/"+u.id+"/rights",want);
-            if(error){ toast("Échec : "+error.message); cb.checked=!!u[key]; return; }
-            u.can_create=d.can_create; u.can_edit=d.can_edit;
-            toast("Droits mis à jour : "+(u.full_name||u.email)+" (pris en compte à sa prochaine ouverture du site)");
-            if(u.id===me.id){ me.can_create=d.can_create; me.can_edit=d.can_edit; updateUserBar(); } };
-          l.append(cb,document.createTextNode(txt)); return l; };
-        rights.append(mkBox("can_edit","Modifier les plans des administrateurs"));
-        const paintRights=()=>{ rights.style.display = u.role==="admin" ? "none" : "flex"; };   // un admin a tous les droits
-        paintRights(); sel.addEventListener("change",()=>setTimeout(paintRights,600));
-        who.appendChild(rights);
         row.append(who,sel); list.appendChild(row);
       });
       body.appendChild(list);
@@ -1511,6 +1610,7 @@ function openActEditor(rowIdx,index,preset){
   const draft = index!=null
     ? clone(y.rows[rowIdx].activities[index])
     : {id:uid(),text:"",start:(preset?preset.start:0),end:(preset?preset.end:0),color:null};
+  if(index==null && curLevel()===1) draft.teachers=myTeacherIds().slice(0,1);   // contributeur : la séquence est la sienne
   drawerCtx={kind:"act",rowIdx,index,draft};
   $("#drawerTitle").textContent = index!=null?"Modifier l'activité":"Nouvelle activité";
   $("#lblRow").textContent="Ligne";
@@ -1523,6 +1623,7 @@ function openBandEditor(index){
   const y=plan.years[activeYear];
   const draft = index!=null ? clone(y.bands[index])
     : {id:uid(),text:"",start:0,end:Math.min(2,y.weeks.length-1),color:"#e2e8f0"};
+  if(index==null && curLevel()===1) draft.teachers=myTeacherIds().slice(0,1);
   drawerCtx={kind:"band",index,draft};
   $("#drawerTitle").textContent = index!=null?"Modifier la bande (période spéciale)":"Nouvelle bande";
   $("#lblRow").textContent="Type";
@@ -1681,26 +1782,26 @@ function buildCodesField(draft){
 
 /* Sélecteur modal : compétences (C) et tâches (T) du référentiel */
 function openCodePicker(draft){
-  const selT=new Set(draft.taches||[]), selC=new Set(draft.comps||[]);
-  openModal("Compétences & tâches — référentiel BTS Électrotechnique", (body,foot,close)=>{
+  const selT=new Set(draft.taches||[]), selC=new Set(draft.comps||[]), ref=refOf(plan);
+  openModal("Compétences & tâches — référentiel "+ref.nom, (body,foot,close)=>{
     body.innerHTML=`<div class="hint" style="margin-bottom:10px">Cochez les tâches et/ou compétences. Cocher une tâche propose automatiquement ses compétences liées.</div>
       <div class="picker-cols">
         <div class="picker-col taches"><h4>Tâches professionnelles</h4><div class="picker-list" id="pkT"></div></div>
         <div class="picker-col"><h4>Compétences</h4><div class="picker-list" id="pkC"></div></div>
       </div>`;
     const pkC=body.querySelector("#pkC");
-    const renderC=()=>{ pkC.innerHTML=""; COMPETENCES.forEach(c=>{
+    const renderC=()=>{ pkC.innerHTML=""; ref.comps.forEach(c=>{
       const it=document.createElement("label"); it.className="pk-item"+(selC.has(c.code)?" on":"");
-      it.innerHTML=`<input type="checkbox" ${selC.has(c.code)?"checked":""}><span><span class="cd">${c.code}</span> ${esc(c.label)}</span>`;
+      it.innerHTML=`<input type="checkbox" ${selC.has(c.code)?"checked":""}><span><span class="cd">${c.code}</span> ${esc(c.label)}${c.ep?` <span class="hint">(${esc(c.ep)})</span>`:""}</span>`;
       it.querySelector("input").onchange=e=>{ e.target.checked?selC.add(c.code):selC.delete(c.code); it.classList.toggle("on",e.target.checked); };
       pkC.appendChild(it);
     });};
     const pkT=body.querySelector("#pkT");
-    TACHES.forEach(t=>{
+    ref.taches.forEach(t=>{
       const it=document.createElement("label"); it.className="pk-item"+(selT.has(t.code)?" on":"");
       it.innerHTML=`<input type="checkbox" ${selT.has(t.code)?"checked":""}><span><span class="cd">${t.code}</span> ${esc(t.label)}</span>`;
       it.querySelector("input").onchange=e=>{
-        if(e.target.checked){ selT.add(t.code); (TASK_TO_COMP[t.code]||[]).forEach(c=>selC.add(c)); }
+        if(e.target.checked){ selT.add(t.code); (ref.liens[t.code]||[]).forEach(c=>selC.add(c)); }
         else selT.delete(t.code);
         it.classList.toggle("on",e.target.checked); renderC();
       };
@@ -1725,6 +1826,13 @@ function saveDrawer(){
   let a=+$("#fStart").value, b=+$("#fEnd").value;
   if(a>b)[a,b]=[b,a]; d.start=a; d.end=b;
   if(!d.text){ toast("Le contenu ne peut pas être vide."); return; }
+  if(!canEditCurrent()) return;
+  if(curLevel()===1){      // contributeur : la séquence doit être, et rester, la sienne
+    const avant = drawerCtx.index==null ? null : (drawerCtx.kind==="act" ? y.rows[drawerCtx.rowIdx].activities[drawerCtx.index] : y.bands[drawerCtx.index]);
+    if(avant && !isMine(avant)){ toast("Vous ne pouvez modifier que les séquences où vous êtes le professeur."); return; }
+    if(!isMine(d)){ toast(myTeacherIds().length ? "Gardez votre nom coché dans « Professeurs » : votre rôle ne permet de modifier que vos propres séquences."
+                                                : "Votre adresse e-mail n'est rattachée à aucun professeur de ce plan : demandez au responsable du plan de l'ajouter."); return; }
+  }
   if(drawerCtx.kind==="act"){
     const targetRow=+$("#fRow").value;
     // remove from old row if editing & row changed
@@ -1741,6 +1849,8 @@ function saveDrawer(){
 function deleteDrawer(){
   if(!drawerCtx||drawerCtx.index==null) return;
   const y=plan.years[activeYear];
+  const cible = drawerCtx.kind==="act" ? y.rows[drawerCtx.rowIdx].activities[drawerCtx.index] : y.bands[drawerCtx.index];
+  if(!canEditBlock(cible)){ toast("Vous ne pouvez supprimer que les séquences où vous êtes le professeur."); return; }
   if(drawerCtx.kind==="act") y.rows[drawerCtx.rowIdx].activities.splice(drawerCtx.index,1);
   else y.bands.splice(drawerCtx.index,1);
   persistDebounced(); closeDrawer(); renderGrid();
@@ -1768,6 +1878,7 @@ function openRowMenu(ri,anchor){
   document.body.appendChild(m);
 }
 function rowAction(a,ri){
+  if(refuseStructure("les lignes")) return;
   const y=plan.years[activeYear], rows=y.rows;
   if(a==="rename"){ const v=prompt("Nom de la ligne :",rows[ri].label); if(v!=null)rows[ri].label=v; }
   else if(a==="up"&&ri>0){ [rows[ri-1],rows[ri]]=[rows[ri],rows[ri-1]]; }
@@ -1778,6 +1889,7 @@ function rowAction(a,ri){
   persistDebounced(); renderGrid();
 }
 function addRow(){
+  if(refuseStructure("les lignes")) return;
   const y=plan.years[activeYear];
   y.rows.push({id:uid(),label:"Nouvelle ligne",color:PALETTE[y.rows.length%PALETTE.length],activities:[]});
   persistDebounced(); renderGrid();
@@ -1968,7 +2080,7 @@ function fullCalendarFor(y){
 
 function openWeekManager(){
   if(!plan){ toast("Aucun plan."); return; }
-  if(!canEditCurrent()){ toast("Lecture seule : les semaines ne peuvent pas être modifiées."); return; }
+  if(refuseStructure("les semaines")) return;
   const y=plan.years[activeYear];
   const full=fullCalendarFor(y);
   const dates=weekDatesFor(y, y.startYear);   // dates réelles pour les info-bulles
@@ -1986,6 +2098,9 @@ function openWeekManager(){
     });
     /* Semaines présentes dans le plan mais absentes du calendrier théorique
        (plans importés, retouches manuelles) : on les garde telles quelles. */
+    /* Année découpée en trimestres et paliers : une semaine remise rejoint la période de sa voisine. */
+    if(y.semesters.length>2) slots.forEach((s,i)=>{ if(s.week) return;
+      const v=slots.slice(0,i).reverse().find(x=>x.week)||slots.find(x=>x.week); if(v) s.semester=v.week.semester; });
     y.weeks.forEach(w=>{ if(!slots.some(s=>s.week===w)) slots.push({num:String(w.week),month:w.month,semester:w.semester,d:w.d,week:w,on:true}); });
   } else {
     slots=y.weeks.map(w=>({num:String(w.week), month:w.month, semester:w.semester, d:w.d, week:w, on:true}));
@@ -2192,7 +2307,7 @@ function newBlankPlan(){
         for(let i=0;i<n;i++){
           const s=sy+i, sry=src.years[Math.min(i,src.years.length-1)];
           const nom=(i<src.years.length && String(sry.label||"").includes(" · ")) ? String(sry.label).split(" · ")[0] : yearNames(n)[i];
-          p.years.push({ label:`${nom} · ${s}-${s+1}`, semesters:(i<src.years.length && sry.semesters) ? sry.semesters.slice() : semsFor(i), startYear:s,
+          p.years.push({ label:`${nom} · ${s}-${s+1}`, semesters:(i<src.years.length && sry.semesters && sry.semesters.length<=2) ? sry.semesters.slice() : semsFor(i), startYear:s,
             weeks:generateSchoolYearWeeks(s),
             rows:sry.rows.map(r=>({ label:r.label, color:r.color, height:r.height, icon:r.icon, activities:[] })), bands:[] });
         }
@@ -2216,6 +2331,8 @@ function newBlankPlan(){
             bands:[] });
         }
       }
+      p.referentiel = n===3 ? "melec" : (rs||DB.plans[base]) ? refKey(rs||DB.plans[base]) : "bts";
+
       /* Retrait des vacances APRÈS la pose des activités : remapWeeks recale
          les blocs au lieu de les décaler d'un cran par colonne supprimée. */
       let otees=0;
@@ -2242,10 +2359,10 @@ function duplicatePlan(){
   const id=createLocalPlan(p); switchPlan(id); persist();
   toast("Plan dupliqué : cette copie est à vous, passez en mode édition pour la modifier");
 }
-function renamePlan(){ if(!canEditCurrent()){toast("Lecture seule : renommage impossible.");return;} const v=prompt("Nom du plan :",plan.name); if(v){plan.name=v;persist();render();} }
+function renamePlan(){ if(!canEditCurrent()){toast("Lecture seule : renommage impossible.");return;} if(refuseStructure("le nom du plan")) return; const v=prompt("Nom du plan :",plan.name); if(v){plan.name=v;persist();render();} }
 function deletePlan(){
   if(!plan) return;
-  if(!isOwnerOrAdmin(DB.currentId)){ toast("Seul le propriétaire (ou un admin) peut supprimer ce plan."); return; }
+  if(!isOwnerOrAdmin(DB.currentId)){ toast("Seul un responsable du plan (ou un admin) peut le supprimer."); return; }
   if(!confirm(`Supprimer définitivement le plan « ${plan.name} » ?\n\nCette action est irréversible.`)) return;
   const delId=DB.currentId;
   dirty.delete(delId); cacheClear(delId);   // plus rien à renvoyer pour un plan supprimé
@@ -2313,6 +2430,7 @@ function printPlan(){
       if(s>best.scale) best={scale:s, cw:c};
     }
     grid.style.gridTemplateColumns=`${labelW}px repeat(${N}, ${best.cw}px)`;
+    orienterBandes(yr, best.cw);
     const scale=Math.max(0.10, Math.min(best.scale*0.94, 1.8));   // 0.94 = sécurité "toujours 1 page"
     const clone=grid.cloneNode(true);
     clone.style.zoom=scale;
@@ -2600,10 +2718,13 @@ function wire(){
     items.push({sep:true},{label:"↺ Réinitialiser avec le plan d'origine",fn:resetSeed,danger:true});
     openMenu(items,e.currentTarget);};
 
-  $("#editToggle").onchange=e=>{ editMode=e.target.checked; renderGrid(); toast(editMode?"Mode édition activé — cliquez une case ou glissez pour créer une activité.":"Mode lecture."); };
+  $("#editToggle").onchange=e=>{ editMode=e.target.checked; renderGrid(); toast(!editMode ? "Mode lecture."
+      : curLevel()===1 ? (myTeacherIds().length ? "Mode édition — rôle Contributeur : vous pouvez créer des séquences et modifier celles où vous êtes le professeur."
+                                                 : "Rôle Contributeur : votre adresse e-mail n'est rattachée à aucun professeur de ce plan. Demandez au responsable du plan de l'ajouter dans « Professeurs ».")
+      : "Mode édition activé — cliquez une case ou glissez pour créer une activité."); };
   $("#zoomIn").onclick=()=>{zoom=Math.min(160,zoom+10);render();};
   $("#zoomOut").onclick=()=>{zoom=Math.max(60,zoom-10);render();};
-  $("#fontSel").onchange=e=>{ if(!plan)return; plan.font=e.target.value; persistDebounced(); renderTypography(); renderGrid(); };
+  $("#fontSel").onchange=e=>{ if(!plan)return; if(refuseContent("la police")){ renderTypography(); return; } plan.font=e.target.value; persistDebounced(); renderTypography(); renderGrid(); };
   $("#fsUp").onclick=()=>setPlanFontSize((plan?plan.fontSize:12)+1);
   $("#fsDown").onclick=()=>setPlanFontSize((plan?plan.fontSize:12)-1);
   $("#btnTeachers").onclick=e=>{ e.stopPropagation(); if(!plan){toast("Créez ou restaurez un plan d'abord.");return;} openTeacherManager(); };

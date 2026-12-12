@@ -17,9 +17,9 @@ create table if not exists users (
 );
 
 -- Sessions de connexion. On ne stocke que l'empreinte du jeton, jamais le jeton.
-/* Droits accordés à un professeur par un administrateur (un admin les a tous) :
-   can_edit = modifier les plans publiés. can_create ne sert plus (tout compte
-   peut créer un plan) ; la colonne est gardée pour ne rien casser. */
+/* Anciens droits généraux d'un professeur. Ils ne servent plus : tout compte peut
+   créer un plan, et le droit de modifier se donne plan par plan (plan_editors.role).
+   Les colonnes sont gardées pour ne rien casser. */
 alter table users add column if not exists can_create boolean not null default false;
 alter table users add column if not exists can_edit   boolean not null default false;
 
@@ -43,12 +43,27 @@ create table if not exists plans (
 );
 create index if not exists plans_owner_idx on plans(owner);
 
--- Co-éditeurs : qui a le droit de modifier tel plan.
+-- Rôle d'un collègue sur un plan, donné par un responsable du plan ou un admin :
+--   lecteur, contributeur (ses propres séquences), editeur (tout le contenu),
+--   responsable (tout, partage compris). Détail des règles : server/droits.js.
 create table if not exists plan_editors (
   plan_id uuid not null references plans(id) on delete cascade,
   user_id uuid not null references users(id) on delete cascade,
   primary key (plan_id, user_id)
 );
+alter table plan_editors add column if not exists role text not null default 'editeur'
+  check (role in ('lecteur','contributeur','editeur','responsable'));
+
+-- Reprise de l'ancien droit général « modifier les plans des administrateurs »
+-- (users.can_edit, qui ne sert plus) : il devient un rôle d'éditeur sur chaque plan
+-- publié par un admin. La seconde requête fait que cela ne se produit qu'une fois.
+insert into plan_editors (plan_id, user_id, role)
+  select p.id, u.id, 'editeur'
+    from plans p join users o on o.id = p.owner and o.role = 'admin'
+         cross join users u
+   where p.published and u.can_edit and u.role <> 'admin' and u.id <> p.owner
+  on conflict do nothing;
+update users set can_edit = false where can_edit;
 
 -- Réglages de l'application (une seule ligne) : logo partagé.
 create table if not exists app_settings (

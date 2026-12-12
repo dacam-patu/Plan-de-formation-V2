@@ -84,8 +84,12 @@ Plan de formation V2/
 - **Dimensions** : largeur des colonnes réglable **colonne par colonne** (glisser le bord d'un en-tête de semaine) et hauteur des lignes ajustable ; double-clic = valeur par défaut.
 - **Zoom** de l'ensemble.
 
-### Référentiel BTS
-- **Compétences (C1…C18)** et **tâches professionnelles (T 1.1…T 8.5)** attachables à chaque activité.
+### Référentiels BTS et Bac pro MELEC
+- **BTS Électrotechnique** : compétences C1 à C18 et tâches T 1.1 à T 8.5.
+- **Bac pro MELEC** (réforme 2024) : compétences C1 à C13 avec leur épreuve (E2, E31, E32), tâches T 1-1 à T 5-3,
+  et compétences communes CC1 à CC9 de la seconde TNE.
+- Le référentiel dépend du plan : MELEC pour un nouveau cursus de 3 ans ou un plan dont le nom contient « MELEC » ou « Bac pro », BTS sinon.
+- Compétences et tâches s'attachent à chaque activité.
 - Cocher une tâche **propose automatiquement** les compétences qui lui sont liées.
 - Les codes s'affichent en badges sur les blocs du tableau.
 
@@ -103,20 +107,25 @@ Plan de formation V2/
 - **Mot de passe oublié** : un lien à usage unique, valable 1 heure, est envoyé par e-mail.
   La boîte d'envoi se règle dans le panneau admin (rubrique *Messagerie*).
 - **⋯ (à côté du nom du plan) → Partage et droits** :
-  - **Publier** : tous les comptes voient le plan, **en lecture seule** ;
-  - **Co-éditeurs** : les personnes autorisées peuvent **modifier** le plan.
-- Un plan qu'un collègue vous a ouvert affiche le badge **👥 Partagé avec vous**.
-- **Panneau admin** (⋯ → *Administration*) : liste des comptes, changement de rôle, logo de l'établissement, messagerie.
-- **Droits des professeurs** (panneau admin) : un professeur consulte les plans publiés et peut créer les siens
-  (plan vierge, modèle, ou **copie** d'un plan). Son plan reste privé tant qu'il ne le publie pas ; publié, ses collègues peuvent le modifier.
-  Les plans d'un admin restent en lecture seule, sauf pour qui reçoit « Modifier les plans des administrateurs ».
-  Le partage d'un plan précis avec un collègue (⋯ → Partage et droits) existe toujours.
+  - **Publier** : tous les comptes voient le plan, **en lecture seule**, et peuvent le dupliquer ;
+  - **Rôle de chaque collègue**, réglé plan par plan :
+    - *Lecteur* : consulte le plan (même privé), sans rien modifier ;
+    - *Contributeur* : ne crée, modifie ou supprime que les séquences et bandes où il est le professeur.
+      Il est reconnu par son adresse e-mail dans la liste **Professeurs** du plan ;
+    - *Éditeur* : modifie tout le contenu (séquences, bandes, professeurs, police), mais ni les semaines, ni les lignes, ni le nom du plan ;
+    - *Responsable* : peut tout faire, y compris semaines, lignes, partage, publication et suppression.
+  - Le créateur d'un plan et les administrateurs en sont responsables d'office.
+- Un plan où vous avez reçu un rôle affiche le badge **👥 Votre rôle : …**.
+- **Panneau admin** (⋯ → *Administration*) : liste des comptes, rôle *Professeur* ou *Admin*, logo de l'établissement, messagerie.
+- Un professeur consulte les plans publiés et peut créer les siens (plan vierge, modèle, ou **copie** d'un plan).
+  Son plan reste privé tant qu'il ne le publie pas.
 - **Nouveau plan sur 1, 2 ou 3 ans** : 2 ans pour un BTS, 3 ans pour un bac pro (Seconde TNE, Première MELEC,
   Terminale MELEC), avec un modèle de lignes « Bac pro MELEC » (pôles d'activités, compétences, unités générales).
 - **Inviter des collègues** (panneau admin) : cocher les professeurs du plan ouvert (ou ajouter d'autres adresses),
   relire le message, puis l'envoyer. Les adresses déjà inscrites ne sont pas relancées ; les réponses reviennent à l'admin.
 - Sur une base neuve, **le premier compte créé est administrateur**.
-- Les droits sont appliqués **par le serveur** (`server/app.js`) : ils ne peuvent pas être contournés depuis le navigateur.
+- Les droits sont appliqués **par le serveur** (`server/app.js`, `server/droits.js`) : ils ne peuvent pas être contournés depuis le navigateur.
+  Pour un contributeur ou un éditeur, le serveur repart de la version en base et n'y reporte que ce que le rôle autorise.
 
 ### Bibliothèque de blocs
 - **Enregistrer** un bloc (contenu + couleur + police + taille) pour le **réutiliser** dans n'importe quel plan.
@@ -176,7 +185,7 @@ cd server && npm install && npm test   # l'API
 ```
 
 - **Application** : aucune dépendance. `app.js` est chargé dans Node avec un DOM minimal et un faux serveur ; les tests couvrent l'enregistrement (file d'attente, cache de secours, verrou anti-écrasement) et le recalage des activités quand on retire ou rajoute des semaines.
-- **API** : le vrai code du serveur tourne sur un PostgreSQL embarqué en mémoire. Les tests vérifient surtout les **droits** (plan privé invisible, lecture seule d'un plan publié, co-édition, réservé admin) et le verrou anti-écrasement.
+- **API** : le vrai code du serveur tourne sur un PostgreSQL embarqué en mémoire. Les tests vérifient surtout les **droits** (plan privé invisible, lecture seule d'un plan publié, les quatre rôles sur un plan, réservé admin) et le verrou anti-écrasement.
 
 ---
 

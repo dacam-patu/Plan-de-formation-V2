@@ -86,6 +86,7 @@ select:focus,input:focus,textarea:focus{outline:2px solid var(--brand-soft);bord
 .hd.sem{grid-row:1;top:0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:6px;
   color:var(--brand-d)}
 .hd.sem.s1{background:var(--sem1)} .hd.sem.s2{background:var(--sem2)}
+.hd.sem.palier{background:#c00000;color:#fff}
 .hd.month{grid-row:2;top:34px;font-size:11px;text-transform:uppercase;letter-spacing:.03em;
   color:var(--muted);background:#f8fafc}
 .hd.week{grid-row:3;top:62px;font-size:11px;color:var(--muted);background:#fff;font-weight:600;
@@ -132,7 +133,8 @@ select:focus,input:focus,textarea:focus{outline:2px solid var(--brand-soft);bord
 .band-teachers{position:absolute;top:4px;left:0;right:0;display:flex;flex-wrap:wrap;gap:2px;justify-content:center;z-index:2;padding:0 2px}
 .band.editable{cursor:grab}
 .band.editable:hover{outline:2px solid var(--brand)}
-.band .bt{writing-mode:vertical-rl;transform:rotate(180deg);white-space:normal;max-height:100%}
+.band .bt{writing-mode:vertical-rl;transform:rotate(180deg);white-space:pre-line;max-height:100%}
+.band.horiz .bt{writing-mode:horizontal-tb;transform:none;max-width:100%;overflow-wrap:break-word;line-height:1.35}
 
 /* professeurs */
 .act .actimg{display:block;max-width:100%;max-height:170px;object-fit:contain;margin-top:5px;border-radius:6px;background:#fff}

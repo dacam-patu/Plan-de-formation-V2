@@ -52,6 +52,7 @@ function buildSandbox(fetchStub) {
     fetch: fetchStub || (async () => { throw new Error('pas de réseau dans ce test'); }),
     getSelection: () => ({ removeAllRanges() { }, addRange() { } }),
     alert() { }, confirm: () => true, prompt: () => null,
+    getComputedStyle: () => ({ fontFamily: 'sans-serif', getPropertyValue: () => '' }),
     URL: { createObjectURL: () => '', revokeObjectURL() { } },
     Blob: function () { }, FileReader: function () { },
     __store: store

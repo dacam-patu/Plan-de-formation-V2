@@ -80,7 +80,7 @@ Plan de formation V2/
 
 ### Mise en forme
 - **Couleurs** : 54 teintes prédéfinies + sélecteur de couleur libre ; contraste automatique du texte (blanc/foncé).
-- **Police & taille** : réglage **global** (tout le tableau) et **par activité**.
+- **Police & taille** : réglage **global** (tout le tableau) et **par activité**. La taille choisie est réduite toute seule (9 au minimum) quand un mot ne tient pas dans la case, et revient dès que la colonne est élargie. Une activité peut aussi être mise **en gras**.
 - **Dimensions** : largeur des colonnes réglable **colonne par colonne** (glisser le bord d'un en-tête de semaine) et hauteur des lignes ajustable ; double-clic = valeur par défaut.
 - **Zoom** de l'ensemble.
 

@@ -647,7 +647,8 @@ function renderGrid(){
       el.style.background=a.color||row.color;
       el.style.color=textOn(a.color||row.color);
       if(a.font) el.style.fontFamily=a.font;
-      if(a.size) el.style.fontSize=a.size+"px";
+      el.dataset.act=ri+":"+ai;                          // sa taille de texte est posée par ajusterTextes
+      if(a.bold) el.style.fontWeight="700";
       el.textContent=a.text;
       el.title=a.text;
       if(imgSrc(a.img)){ const im=document.createElement("img"); im.className="actimg"; im.alt=""; im.src=imgSrc(a.img); im.draggable=false; el.appendChild(im); }
@@ -699,6 +700,44 @@ function renderGrid(){
     grid.appendChild(el);
   });
   orienterBandes(y);
+  ajusterTextes(y);
+}
+
+/* TAILLE DU TEXTE D'UNE CASE
+   Chaque case vise la taille choisie (la sienne, sinon celle du plan). Elle n'est
+   réduite que si son mot le plus long ne tient pas dans la largeur : élargir la
+   colonne rend donc au texte la même taille que dans les autres cases.
+   Sous TAILLE_MIN, le mot est coupé plutôt que rendu illisible. */
+const TAILLE_MIN=9;
+/* mesure(mot) = largeur du mot pour une police de 1 px */
+function tailleAdaptee(texte, taille, dispo, mesure){
+  let max=0;
+  String(texte||"").split(/\s+|(?<=-)/).forEach(m=>{ if(m) max=Math.max(max, mesure(m)); });
+  if(!max || max*taille<=dispo) return taille;
+  return Math.max(Math.min(TAILLE_MIN,taille), Math.floor(dispo/max*2)/2);     // par demi-pixel
+}
+const largeursMots=new Map(); let pinceau=null;
+function largeurMot(mot, police, gras){
+  const cle=(gras?"g|":"n|")+police+"|"+mot;
+  let l=largeursMots.get(cle);
+  if(l===undefined){
+    pinceau=pinceau||document.createElement("canvas").getContext("2d");
+    pinceau.font=(gras?"700 ":"400 ")+"100px "+police;
+    l=pinceau.measureText(mot).width/100; largeursMots.set(cle,l);
+  }
+  return l;
+}
+/* largeur = largeur imposée à toutes les colonnes (impression) ; sinon celle de l'écran. */
+function ajusterTextes(y, largeur){
+  const z=zoom/100, base=plan.colWidth||48, policeGrille=getComputedStyle($("#grid")).fontFamily;
+  document.querySelectorAll("#grid .act").forEach(el=>{
+    const [ri,ai]=String(el.dataset.act||"").split(":");
+    const a=((y.rows[ri]||{}).activities||[])[ai]; if(!a) return;
+    let px=0;
+    for(let i=clampW(y,a.start); i<=clampW(y,a.end); i++) px += largeur || (y.weeks[i].w||base)*z;
+    const taille=a.size||plan.fontSize||12;
+    el.style.fontSize=tailleAdaptee(a.text, taille, px-26, m=>largeurMot(m, a.font||policeGrille, a.bold))+"px";   // 26 = marges + bords de la case
+  });
 }
 
 /* Texte d'une bande : à l'horizontale dès qu'elle est assez large pour sa taille de
@@ -725,6 +764,7 @@ function applyColWidths(){
   const y=plan.years[activeYear];
   $("#grid").style.gridTemplateColumns=`var(--label-w) ${colTemplate(y)}`;
   orienterBandes(y);
+  ajusterTextes(y);
 }
 function groupRuns(arr){
   const runs=[]; let s=0;
@@ -1726,6 +1766,10 @@ function buildDrawer(draft,y){
   SIZES.forEach(s=>{ const o=document.createElement("option"); o.value=s; o.textContent=s+" px"; fz.appendChild(o); });
   fz.value = draft.size ? String(draft.size) : "__def__";
   fz.onchange=()=>{ drawerCtx.draft.size = fz.value==="__def__" ? null : +fz.value; };
+  // gras (les bandes le sont toujours : la case ne concerne que les activités)
+  const fb=$("#fBold"); fb.checked=!!draft.bold;
+  $("#fBoldBox").style.display = drawerCtx.kind==="act" ? "flex" : "none";
+  fb.onchange=()=>{ if(fb.checked) drawerCtx.draft.bold=true; else delete drawerCtx.draft.bold; };
   // professeurs affectés
   const tc=$("#fTeachers"); tc.innerHTML="";
   if(!plan.teachers.length){
@@ -1756,12 +1800,13 @@ function buildDrawer(draft,y){
     const bk=DB.library.find(x=>x.id===lib.value); if(!bk){ toast("Choisissez un bloc à insérer."); return; }
     const d=drawerCtx.draft;
     d.text=bk.text; if("color" in bk)d.color=bk.color; if("font" in bk)d.font=bk.font; if("size" in bk)d.size=bk.size;
+    if(bk.bold)d.bold=true; else delete d.bold;
     buildDrawer(d,y); toast("Bloc inséré");
   };
   $("#fLibSave").onclick=()=>{
     const text=$("#fText").value.trim();
     if(!text){ toast("Écrivez d'abord un contenu à enregistrer."); return; }
-    DB.library.unshift({id:uid(), text, color:drawerCtx.draft.color||null, font:drawerCtx.draft.font||null, size:drawerCtx.draft.size||null});
+    DB.library.unshift({id:uid(), text, color:drawerCtx.draft.color||null, font:drawerCtx.draft.font||null, size:drawerCtx.draft.size||null, bold:!!drawerCtx.draft.bold});
     persistDebounced(); buildDrawer(drawerCtx.draft,y); toast("Bloc enregistré dans la bibliothèque ✓");
   };
 }
@@ -2426,11 +2471,13 @@ function printPlan(){
     let best={scale:0, cw:56};
     for(let c=44; c<=240; c+=10){
       grid.style.gridTemplateColumns=`${labelW}px repeat(${N}, ${c}px)`;
+      ajusterTextes(yr, c);
       const s=Math.min(PW/grid.scrollWidth, PH/grid.scrollHeight);
       if(s>best.scale) best={scale:s, cw:c};
     }
     grid.style.gridTemplateColumns=`${labelW}px repeat(${N}, ${best.cw}px)`;
     orienterBandes(yr, best.cw);
+    ajusterTextes(yr, best.cw);
     const scale=Math.max(0.10, Math.min(best.scale*0.94, 1.8));   // 0.94 = sécurité "toujours 1 page"
     const clone=grid.cloneNode(true);
     clone.style.zoom=scale;
@@ -2522,8 +2569,8 @@ function exportXLSX(){
     empty: addXf(0,0,1,"left"),
     band:  addXf(1,fillId[BAND],1,"center")
   };
-  const colorXf={};
-  colors.forEach(hex=>{ colorXf[hex]=addXf(0,fillId[hex],1,"left"); });
+  const colorXf={}, colorXfGras={};
+  colors.forEach(hex=>{ colorXf[hex]=addXf(0,fillId[hex],1,"left"); colorXfGras[hex]=addXf(1,fillId[hex],1,"left"); });
 
   const stylesXml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'+
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
@@ -2572,7 +2619,7 @@ function exportXLSX(){
       const occ={};
       row.activities.slice().sort((a,b)=>a.start-b.start).forEach(a=>{
         const st=Math.max(0,Math.min(N-1,a.start)), en=Math.max(0,Math.min(N-1,a.end));
-        const sid=colorXf[norm(a.color||row.color)];
+        const sid=(a.bold?colorXfGras:colorXf)[norm(a.color||row.color)];
         const profs=(a.teachers||[]).map(id=>{const t=teacherById(id);return t?t.name:"";}).filter(Boolean);
         const codes=[].concat(a.taches||[], a.comps||[]);
         const txt = a.text

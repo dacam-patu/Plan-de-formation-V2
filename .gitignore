@@ -5,3 +5,4 @@ server/.dev-data/
 docs/*.csv
 docs/*.xlsx
 docs/*.pdf
+docs/*.json

@@ -90,5 +90,31 @@ check('plan publié, compte sans rôle : pas de progression', run('progVisible()
 exec('progVue = "prog"; progApresRender()');
 check('... et la vue revient au plan', run('progVue'), 'plan');
 
+console.log('\n[D] Import de TP CPRO (.scpro)');
+exec('DB.meta.x = { canEdit: true, level: 3, shared: false }');   // on redonne les droits d edition
+check('code compétence : 3e lettre -> numéro', [run('progScproComp("AAAD")'), run('progScproComp("AAKC")'), run('progScproComp("AADC")'), run('progScproComp("AAMB")')], ['C1', 'C11', 'C4', 'C13']);
+check('code compétence hors plage ou tâche : ignoré', [run('progScproComp("AAZB")'), run('progScproComp("ZZAA")')], [null, null]);
+check('code tâche : ZZ[acte][n] -> "T a-n"', [run('progScproTache("ZZAA")'), run('progScproTache("ZZBF")'), run('progScproTache("ZZEB")')], ['T 1-1', 'T 2-6', 'T 5-2']);
+check('tâche inexistante au référentiel : ignorée', run('progScproTache("ZZAF")'), null);
+check('HTML nettoyé en texte', run('progStripHtml("<p>Pince</p><p>Tournevis</p>")'), 'Pince · Tournevis');
+exec(`
+  var SC = { titre:"TP essai", problematique:"<p>Préparer le chantier.</p>", description:"<p>Mise.</p>",
+    materielsinuse:"<p>Pince</p><p>Tournevis</p>", liensassocies:"", ressources:"",
+    competences:{ taches:["ZZBF","ZZAA","ZZZZ"], competences:{ liste:["AAKC","AAAA","AAAB","ZZZZ"],
+      AAAA:["analyse OK"], AAAB:["trajet OK"], AAKC:["dossier complet"] } } };
+  var TP = progScproToTP(SC, "TP essai.scpro");
+`);
+check('TP : compétences traduites et triées', run('TP.comps'), ['C1', 'C11']);
+check('TP : critères regroupés par compétence', run('TP.criteres'), { C1: ['analyse OK', 'trajet OK'], C11: ['dossier complet'] });
+check('TP : tâches traduites et triées', run('TP.taches'), ['T 1-1', 'T 2-6']);
+check('TP : problématique et matériel en texte', [run('TP.pb'), run('TP.mat')], ['Préparer le chantier.', 'Pince · Tournevis']);
+exec('progAttacherTP("ch3", TP)');   // ch3 n a aucune compétence prévue au plan
+check('rattaché : le TP est sous la séquence', run('(P.progression.items.ch3.tps||[]).length'), 1);
+check('rattaché : compétences ajoutées au tableau', run('P.progression.items.ch3.plus'), ['C1', 'C11']);
+check('rattaché : objectif vide pré-rempli par la problématique', run('P.progression.items.ch3.objectif'), 'Préparer le chantier.');
+check('rattaché : compétences visibles dans la séquence', run('progCompsDe(P,0,progSequences(P,0)[2])'), ['C1', 'C11']);
+exec('progAttacherTP("ch3", progScproToTP(SC, "TP essai.scpro"))');  // même fichier -> pas de doublon
+check('ré-import du même fichier : pas de doublon', run('P.progression.items.ch3.tps.length'), 1);
+
 console.log('\n' + (failures ? failures + ' verification(s) en echec' : 'Toutes les verifications passent'));
 process.exit(failures ? 1 : 0);

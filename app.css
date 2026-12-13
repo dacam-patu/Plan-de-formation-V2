@@ -395,3 +395,33 @@ body.mode-prog .subbar .switch,body.mode-prog .subbar .tool-group{display:none}
   body.print-prog .pg-synth-cadre{overflow:visible;border:none}
   body.print-prog .pg-synth thead th,body.print-prog .pg-synth .c0{position:static}
 }
+
+/* ---------- Import de TP CPRO (.scpro) ---------- */
+.pg-import{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 2px}
+.pg-import button{background:var(--brand-soft);color:var(--brand-d);border-color:transparent;font-weight:600}
+.pg-import button:hover{background:#dfe3ff}
+.pg-import .hint{font-size:11px}
+.nv0{background:#eef2f7;color:#475569}
+.pg-tps{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+.pg-tps>h4{font-size:12px;font-weight:700;color:#334155;margin:0 0 6px;display:flex;align-items:center;gap:6px}
+.pg-tps>h4 span{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--brand);color:#fff;font-size:11px}
+.pg-tp{border:1px solid var(--line);border-radius:8px;margin-bottom:6px;background:#fbfcfe}
+.pg-tp>summary{display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:pointer;list-style:none}
+.pg-tp>summary::-webkit-details-marker{display:none}
+.pg-tp>summary::before{content:"▸";color:var(--muted);font-size:11px}
+.pg-tp[open]>summary::before{content:"▾"}
+.pg-tp-ti{flex:1;min-width:0;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pg-tp-cs{display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end}
+.pg-tp-cs i{font-style:normal;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px}
+.pg-tp-x{width:24px;height:24px;padding:0;justify-content:center;border-color:transparent;color:var(--muted);background:transparent}
+.pg-tp-x:hover{background:#fee2e2;color:var(--danger)}
+.pg-tp>*:not(summary){margin:0 12px 8px}
+.pg-tp-pb{font-size:12px;color:#334155;margin-top:4px!important}
+.pg-tp-cr{display:grid;grid-template-columns:44px 1fr;gap:3px 10px;font-size:12px;color:#475569}
+.pg-tp-cr dt{font-weight:700;color:var(--brand-d)}
+.pg-tp-cr dd{margin:0}
+.pg-tp-l{font-size:11px;color:var(--muted)}
+.pg-tp-l b{color:#334155}
+@media print{ body.print-prog .pg-import,body.print-prog .pg-tp-x{display:none!important}
+  body.print-prog .pg-tp,body.print-prog .pg-tp[open]>*{display:block}
+  body.print-prog .pg-tp>summary::before{content:""} }

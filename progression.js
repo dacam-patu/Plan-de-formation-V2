@@ -10,7 +10,8 @@
      lignes : { [n° d'année] : id de la ligne du plan qui porte les séquences },
      items  : { [id de l'activité] : { objectif, savoirs, evalDiag, evalForm,
                 evalSom, remediation, ajustements,
-                niveaux : { [code compétence] : 1..4 }, plus : [codes ajoutés] } } }
+                niveaux : { [code compétence] : 1..4 }, plus : [codes ajoutés],
+                tps : [ TP importés d'un fichier .scpro de CPRO ] } } }
    Une séquence = une activité de la ligne de référence : la progression suit
    donc toute seule le plan (déplacement, renommage, suppression).
 
@@ -93,6 +94,7 @@ function progItem(p, id){ return ((p.progression || {}).items || {})[id] || {}; 
 function progCompsDe(p, yi, a){
   const it = progItem(p, a.id), vues = new Set(progPrevues(p, yi, a));
   (it.plus || []).forEach(c => vues.add(c));
+  (it.tps || []).forEach(tp => (tp.comps || []).forEach(c => vues.add(c)));
   Object.keys(it.niveaux || {}).forEach(c => vues.add(c));
   return refOf(p).comps.map(c => c.code).filter(c => vues.has(c));
 }
@@ -235,12 +237,13 @@ function progHtmlCarte(a, y){
     corps = `<div class="pg-corps">
       ${ctx.length ? `<details class="pg-contexte"><summary>Ce que le plan prévoit sur ces semaines (${ctx.length} ligne${ctx.length > 1 ? "s" : ""})</summary><dl>${
         ctx.map(c => `<dt>${esc(c.label)}</dt><dd>${c.textes.map(esc).join("<br>")}</dd>`).join("")}</dl></details>` : ""}
+      ${edit ? `<div class="pg-import"><button type="button" data-pg-act="importTP">⬇ Importer un TP CPRO (.scpro)</button><span class="hint">Ajoute ses compétences à la séquence et joint le TP (titre, problématique, critères).</span></div>` : ""}
       <div class="pg-cols">
         <div class="pg-champs">${champ(PROG_CHAMPS[0])}${champ(PROG_CHAMPS[1])}
           <div class="pg-evals">${champ(PROG_CHAMPS[2])}${champ(PROG_CHAMPS[3])}${champ(PROG_CHAMPS[4])}</div>
           ${champ(PROG_CHAMPS[5])}${champ(PROG_CHAMPS[6])}</div>
         ${progHtmlNiveaux(a, comps, it, edit)}
-      </div></div>`;
+      </div>${progHtmlTP(it, edit)}</div>`;
   }
   return `<section class="pg-carte st-${st}${ouverte ? " ouverte" : ""}" data-id="${esc(a.id)}" style="--c:${esc(a.color || "#94a3b8")}">
     <header data-pg-bascule tabindex="0" role="button" aria-expanded="${ouverte}">
@@ -317,6 +320,106 @@ function progImprimer(){
   window.print();
 }
 
+/* -------------------------------------------------------------------------
+   IMPORT DE TP CPRO (.scpro)
+   Un .scpro = base64 de [48 car. d'empreinte][JSON]. On ne lit que le JSON
+   (titre, problématique, compétences, critères…) — jamais l'empreinte, que
+   seul le serveur de CPRO sait produire. Traduction des codes internes,
+   vérifiée sur les fichiers de l'établissement :
+     compétence  AA?x  -> 3e lettre = numéro  (A=1 → C1 … M=13 → C13)
+     tâche       ZZ[acte][n] -> "T {acte}-{n}"  (A=A1 … E=A5)
+   ------------------------------------------------------------------------- */
+function progScproDecode(text){
+  const b64 = String(text).trim().replace(/\s+/g, "");
+  const raw = atob(b64);                       // octets dans une chaîne binaire
+  const i = raw.indexOf("{"); if(i < 0) throw new Error("Pas un fichier .scpro");
+  const octets = Uint8Array.from(raw.slice(i), c => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder("utf-8").decode(octets));
+}
+function progScproComp(code){
+  const m = /^AA([A-M])[A-Z]$/.exec(String(code) || ""); if(!m) return null;
+  const c = "C" + (m[1].charCodeAt(0) - 64);
+  return refOf(plan).comps.some(x => x.code === c) ? c : null;
+}
+function progScproTache(code){
+  const m = /^ZZ([A-E])([A-Z])$/.exec(String(code) || ""); if(!m) return null;
+  const t = "T " + (m[1].charCodeAt(0) - 64) + "-" + (m[2].charCodeAt(0) - 64);
+  return refOf(plan).taches.some(x => x.code === t) ? t : null;
+}
+function progStripHtml(h){
+  return String(h || "")
+    .replace(/<\s*(br|\/p|\/li|\/div|\/h[1-6])\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+    .replace(/&#39;|&rsquo;|&apos;/gi, "'").replace(/&quot;/gi, '"')
+    .split("\n").map(s => s.trim()).filter(Boolean).join(" · ");
+}
+function progScproToTP(j, src){
+  const bloc = (j.competences && j.competences.competences) || {};
+  const liste = Array.isArray(bloc.liste) ? bloc.liste : Object.keys(bloc).filter(k => k !== "liste");
+  const ordre = refOf(plan).comps.map(c => c.code), comps = [], criteres = {};
+  liste.forEach(code => {
+    const c = progScproComp(code); if(!c) return;
+    if(!comps.includes(c)) comps.push(c);
+    const ts = (Array.isArray(bloc[code]) ? bloc[code] : []).map(x => String(x).trim()).filter(Boolean);
+    if(ts.length) criteres[c] = (criteres[c] || []).concat(ts);
+  });
+  comps.sort((a, b) => ordre.indexOf(a) - ordre.indexOf(b));
+  const crit = {}; comps.forEach(c => { if(criteres[c]) crit[c] = criteres[c]; });  // même ordre que les compétences
+  const taches = [...new Set(((j.competences && j.competences.taches) || []).map(progScproTache).filter(Boolean))]
+    .sort((a, b) => refOf(plan).taches.findIndex(x => x.code === a) - refOf(plan).taches.findIndex(x => x.code === b));
+  return { src: String(src || "").slice(0, 120), titre: String(j.titre || "").trim(),
+    pb: progStripHtml(j.problematique), mise: progStripHtml(j.description),
+    comps, criteres: crit, taches, mat: progStripHtml(j.materielsinuse),
+    liens: progStripHtml(j.liensassocies), ress: progStripHtml(j.ressources) };
+}
+function progAttacherTP(id, tp){
+  const a = progSequences(plan, activeYear).find(x => x.id === id);
+  const prevues = a ? progPrevues(plan, activeYear, a) : [];
+  return progEcrire(id, it => {
+    it.tps = Array.isArray(it.tps) ? it.tps : [];
+    const k = it.tps.findIndex(x => x.src === tp.src);
+    if(k >= 0) it.tps[k] = tp; else it.tps.push(tp);
+    it.plus = it.plus || [];
+    tp.comps.forEach(c => { if(!it.plus.includes(c) && !prevues.includes(c)) it.plus.push(c); });
+    if(!String(it.objectif || "").trim() && tp.pb) it.objectif = tp.pb;
+  });
+}
+async function progImporterFichiers(id, files){
+  if(!progModifiable()) return;
+  let ok = 0, ko = 0; const comps = new Set();
+  for(const f of Array.from(files)){
+    try{
+      const tp = progScproToTP(progScproDecode(await f.text()), f.name.replace(/\.scpro$/i, ""));
+      progAttacherTP(id, tp); ok++; tp.comps.forEach(c => comps.add(c));
+    }catch(e){ ko++; console.warn("scpro refusé :", f.name, e && e.message); }
+  }
+  renderProgression();
+  if(typeof toast === "function")
+    toast((ok ? ok + " TP importé" + (ok > 1 ? "s" : "") : "Aucun TP lu")
+      + (comps.size ? " · " + comps.size + " compétence" + (comps.size > 1 ? "s" : "") + " au tableau" : "")
+      + (ko ? " · " + ko + " ignoré" + (ko > 1 ? "s" : "") : ""));
+}
+function progChoisirFichiers(id){
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = ".scpro"; inp.multiple = true;
+  inp.addEventListener("change", () => { if(inp.files && inp.files.length) progImporterFichiers(id, inp.files); });
+  inp.click();
+}
+function progHtmlTP(it, edit){
+  const tps = (it && it.tps) || []; if(!tps.length) return "";
+  return `<div class="pg-tps"><h4>TP rattachés <span>${tps.length}</span></h4>` + tps.map((tp, i) => {
+    const cs = (tp.comps || []).map(c => `<i class="nv0" title="${esc(compLabel(c))}">${esc(c)}</i>`).join("");
+    const cr = Object.entries(tp.criteres || {});
+    return `<details class="pg-tp"><summary><span class="pg-tp-ti">${esc(tp.titre || "(sans titre)")}</span>${cs ? `<span class="pg-tp-cs">${cs}</span>` : ""}${edit ? `<button type="button" class="pg-tp-x" data-pg-act="retirerTP" data-i="${i}" title="Retirer ce TP de la séquence">✕</button>` : ""}</summary>
+      ${tp.pb ? `<p class="pg-tp-pb">${esc(tp.pb)}</p>` : ""}
+      ${cr.length ? `<dl class="pg-tp-cr">${cr.map(([c, ts]) => `<dt title="${esc(compLabel(c))}">${esc(c)}</dt><dd>${ts.map(esc).join("<br>")}</dd>`).join("")}</dl>` : ""}
+      ${tp.taches && tp.taches.length ? `<p class="pg-tp-l"><b>Tâches :</b> ${tp.taches.map(t => `<span title="${esc(tacheLabel(t))}">${esc(t)}</span>`).join(", ")}</p>` : ""}
+      ${tp.mat ? `<p class="pg-tp-l"><b>Matériel :</b> ${esc(tp.mat)}</p>` : ""}
+      ${tp.liens ? `<p class="pg-tp-l"><b>Liens :</b> ${esc(tp.liens)}</p>` : ""}
+    </details>`;
+  }).join("") + `</div>`;
+}
+
 /* Branchements (une fois, depuis wire()). Tout passe par délégation sur #progView. */
 function progWire(){
   const sw = $("#viewSwitch"), v = $("#progView"); if(!sw || !v) return;
@@ -331,6 +434,8 @@ function progWire(){
     if(act){
       const quoi = act.dataset.pgAct, id = idDe(act);
       if(quoi === "imprimer") progImprimer();
+      else if(quoi === "importTP" && id) progChoisirFichiers(id);
+      else if(quoi === "retirerTP" && id){ const i = +act.dataset.i; progEcrire(id, it => { if(it.tps){ it.tps.splice(i, 1); if(!it.tps.length) delete it.tps; } }); renderProgression(); }
       else if(quoi === "deplier"){ if(progOuvertes.size) progOuvertes.clear(); else progSequences(plan, activeYear).forEach(a => progOuvertes.add(a.id)); renderProgression(); }
       else if(quoi === "reprendre" && id){
         const a = progSequences(plan, activeYear).find(x => x.id === id); if(!a) return;

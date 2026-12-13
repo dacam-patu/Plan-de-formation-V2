@@ -16,7 +16,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
-const { ROLES, NIVEAU, fusionEditeur, fusionContributeur } = require('./droits.js');
+const { ROLES, NIVEAU, fusionEditeur, fusionContributeur, sansProgression } = require('./droits.js');
 
 const COOKIE = 'pdf_session';
 const SESSION_DAYS = 30;
@@ -33,6 +33,7 @@ const STATIC = {
   'index.html': 'text/html; charset=utf-8',
   'app.css': 'text/css; charset=utf-8',
   'app.js': 'text/javascript; charset=utf-8',
+  'progression.js': 'text/javascript; charset=utf-8',
   'seed.js': 'text/javascript; charset=utf-8',
   'logo.png': 'image/png'
 };
@@ -288,14 +289,17 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     }],
 
     /* ---- plans ---- */
+    /* La progression (data.progression) n'est servie qu'à l'équipe du plan : son
+       propriétaire, un admin, ou un compte qui y a reçu un rôle. */
     ['GET', /^\/plans$/, 'user', async ({ me }) =>
-      q(`select p.id, p.owner, p.name, p.data, p.published, ${REV},
+      (await q(`select p.id, p.owner, p.name, p.data, p.published, ${REV},
                 coalesce((select u.role = 'admin' from users u where u.id = p.owner), false) as owner_admin,
                 (e.user_id is not null) as shared, e.role as role
            from plans p
            left join plan_editors e on e.plan_id = p.id and e.user_id = $1
           where $2 or p.published or p.owner = $1 or e.user_id is not null
-          order by p.created_at, p.id`, [me.id, me.role === 'admin'])],
+          order by p.created_at, p.id`, [me.id, me.role === 'admin']))
+        .map(r => (me.role === 'admin' || r.owner === me.id || r.role) ? r : Object.assign({}, r, { data: sansProgression(r.data) }))],
 
     ['POST', /^\/plans$/, 'user', async ({ me, body }) => {
       if (!UUID.test(String(body.id || ''))) throw new HttpError(400, 'Identifiant de plan invalide.');
@@ -314,10 +318,10 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     }],
 
     ['GET', /^\/plans\/([^/]+)$/, 'user', async ({ me, params }) => {
-      await requirePlan(params[0], me, 'view');
+      const a = await requirePlan(params[0], me, 'view');
       const rows = await q(`select id, owner, name, data, published, ${REV} from plans where id = $1`, [params[0]]);
       if (!rows[0]) throw new HttpError(404, 'Plan introuvable.');
-      return rows[0];
+      return a.niveau < 0 ? Object.assign({}, rows[0], { data: sansProgression(rows[0].data) }) : rows[0];
     }],
 
     /* Enregistrement. `rev` = version lue par le navigateur ; si la ligne en

@@ -257,6 +257,37 @@ function client(base) {
   check('... et l ancien droit est eteint', r.data.user.can_edit === false, r.data);
   await alice('DELETE', '/api/plans/' + P9);
 
+  console.log('\n[4 ter] Progression pedagogique : reservee a l equipe du plan');
+  {
+    const PP = '77777777-7777-4777-8777-777777777777';
+    const prog = n => ({ lignes: {}, items: { 'a-bob': { objectif: 'Objectif ' + n, niveaux: { C1: n } } } });
+    const lirePP = async qui => (await qui('GET', '/api/plans/' + PP)).data;
+    let rp = await alice('POST', '/api/plans', { id: PP, name: 'Plan avec progression', published: true, data: Object.assign(contenu(), { progression: prog(1) }) });
+    check('responsable : la progression est enregistree avec le plan', rp.status === 200 && (await lirePP(alice)).data.progression.items['a-bob'].niveaux.C1 === 1, rp);
+    let vu = (await carol('GET', '/api/plans')).data.find(p => p.id === PP);
+    check('plan publie, compte sans role : le plan est visible, pas la progression', !!vu && vu.data.years.length === 1 && !('progression' in vu.data), vu && Object.keys(vu.data));
+    vu = await lirePP(carol);
+    check('... ni en demandant le plan directement', !!vu && !('progression' in vu.data), vu && Object.keys(vu.data));
+    await alice('PUT', '/api/plans/' + PP + '/editors/' + C, { role: 'lecteur' });
+    vu = await lirePP(carol);
+    check('lectrice du plan : elle lit la progression', vu.data.progression && vu.data.progression.items['a-bob'].objectif === 'Objectif 1', vu.data.progression);
+    rp = await carol('PUT', '/api/plans/' + PP, { name: 'x', data: Object.assign(contenu(), { progression: prog(4) }), rev: vu.updated_at });
+    check('... sans pouvoir la modifier (403)', rp.status === 403, rp);
+    await alice('PUT', '/api/plans/' + PP + '/editors/' + B, { role: 'contributeur' });
+    let cur = await lirePP(bob);
+    rp = await bob('PUT', '/api/plans/' + PP, { name: 'x', data: Object.assign(contenu(), { progression: prog(2) }), rev: cur.updated_at });
+    cur = await lirePP(alice);
+    check('contributeur : il modifie la progression', rp.status === 200 && cur.data.progression.items['a-bob'].niveaux.C1 === 2, cur.data.progression);
+    await alice('PUT', '/api/plans/' + PP + '/editors/' + B, { role: 'editeur' });
+    rp = await bob('PUT', '/api/plans/' + PP, { name: 'x', data: Object.assign(contenu(), { progression: prog(3) }), rev: cur.updated_at });
+    cur = await lirePP(alice);
+    check('editeur : il modifie la progression', rp.status === 200 && cur.data.progression.items['a-bob'].niveaux.C1 === 3, cur.data.progression);
+    rp = await bob('PUT', '/api/plans/' + PP, { name: 'x', data: Object.assign(contenu(), { progression: 'n importe quoi' }), rev: cur.updated_at });
+    cur = await lirePP(alice);
+    check('une progression mal formee est ignoree, l ancienne reste', rp.status === 200 && cur.data.progression.items['a-bob'].niveaux.C1 === 3, cur.data.progression);
+    await alice('DELETE', '/api/plans/' + PP);
+  }
+
   console.log('\n[5] Administration');
   r = await bob('GET', '/api/users');
   check('tout compte connecte lit la liste des comptes, sans les mots de passe',

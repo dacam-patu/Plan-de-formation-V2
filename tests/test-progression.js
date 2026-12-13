@@ -1,0 +1,94 @@
+/* Vérifie la progression pédagogique (progression.js) : séquences tirées du plan,
+   compétences prévues, statut, niveau précédent, droits de lecture et d'écriture. */
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+const { buildSandbox } = require('./harness.js');
+
+const PROJ = process.argv[2] || path.join(__dirname, '..');
+const appjs = fs.readFileSync(path.join(PROJ, 'app.js'), 'utf8').replace(/\r?\nboot\(\);\r?\n?$/, '\n');
+const S = buildSandbox();
+vm.createContext(S);
+vm.runInContext(fs.readFileSync(path.join(PROJ, 'seed.js'), 'utf8'), S, { filename: 'seed.js' });
+vm.runInContext(fs.readFileSync(path.join(PROJ, 'progression.js'), 'utf8'), S, { filename: 'progression.js' });
+vm.runInContext(appjs, S, { filename: 'app.js' });
+const run = code => JSON.parse(vm.runInContext('JSON.stringify(' + code + ')', S));
+const exec = code => vm.runInContext(code, S);
+
+let failures = 0;
+function check(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log((ok ? '  OK   ' : '  ECHEC') + '  ' + name + (ok ? '' : '   -> ' + JSON.stringify(got)));
+  if (!ok) failures++;
+}
+
+/* Un petit plan MELEC : une année, 8 semaines. */
+exec(`
+  var P = normalizePlan({ name: "BAC PRO MELEC essai", referentiel: "melec", teachers: [],
+    years: [{ label: "Première", semesters: ["S1","S2"], weeks: [36,37,38,39,40,41,42,43].map(w => ({ week: String(w), semester: 1 })),
+      bands: [{ id: "b-pfmp", text: "PFMP N°1", start: 4, end: 5 }, { id: "b-vac", text: "VACANCES", start: 6, end: 6 }],
+      rows: [
+        { id: "r-per", label: "PERIODE D'APPRENTISSAGE", activities: [{ id: "per1", text: "INTEGRATION", start: 0, end: 7, color: "#0abeba" }] },
+        { id: "r-seq", label: "Séquence", activities: [{ id: "s1", text: "SEQUENCE 1", start: 0, end: 1 }] },
+        { id: "r-th", label: "Thématiques - Domaines", activities: [
+            { id: "ch2", text: "Chantier 2 - Chaîne de puissance", start: 2, end: 3 },
+            { id: "ch1", text: "Chantier 1 - Perceuse", start: 0, end: 1 },
+            { id: "ch3", text: "Chantier 3 - TGBT", start: 7, end: 7 }] },
+        { id: "r-comp", label: "Compétences MELEC", activities: [
+            { id: "k1", text: "C1-C3-C10-C11 (E2)", start: 0, end: 0 },
+            { id: "k2", text: "C2-C4-C12 (E31)", start: 1, end: 1 },
+            { id: "k3", text: "Positionnement", comps: ["C5", "C13"], start: 2, end: 3 }] },
+        { id: "r-bil", label: "Bilans", activities: [{ id: "bi1", text: "BI n°1", start: 3, end: 3 }] }
+      ] }] });
+  DB = { order: ["x"], plans: { x: P }, meta: { x: { canEdit: true, level: 3, shared: false } }, currentId: "x", library: [] };
+  plan = P; me = { id: "u", email: "u@x", role: "prof" }; activeYear = 0;
+`);
+
+console.log('\n[A] Séquences tirées du plan');
+check('ligne de référence trouvée seule : Thématiques', run('progLigneRef(P,0).id'), 'r-th');
+check('séquences dans l ordre des semaines', run('progSequences(P,0).map(a=>a.id)'), ['ch1', 'ch2', 'ch3']);
+check('compétences prévues : codes écrits dans les cases', run('progPrevues(P,0,progSequences(P,0)[0])'), ['C1', 'C2', 'C3', 'C4', 'C10', 'C11', 'C12']);
+check('compétences prévues : codes choisis dans le référentiel', run('progPrevues(P,0,progSequences(P,0)[1])'), ['C5', 'C13']);
+check('C1 n est pas lu dans C10, C11 ou C12', run('progPrevues(Object.assign({},P,{years:[Object.assign({},P.years[0],{rows:[{id:"a",label:"x",activities:[{id:"z",text:"C10-C12",start:0,end:0}]}]})]}),0,{start:0,end:0})'), ['C10', 'C12']);
+check('aucune compétence prévue', run('progPrevues(P,0,progSequences(P,0)[2])'), []);
+check('fil : période, séquences, jalons (sans les vacances)', run('progFil(P,0).map(e=>e.type+":"+e.a.id)'),
+  ['periode:per1', 'seq:ch1', 'seq:ch2', 'jalon:bi1', 'jalon:b-pfmp', 'seq:ch3']);
+check('contexte : les autres lignes sur les mêmes semaines', run('progContexte(P,0,progSequences(P,0)[0]).map(c=>c.label)'),
+  ["PERIODE D'APPRENTISSAGE", 'Séquence', 'Compétences MELEC']);
+exec('P.progression = { lignes: { 0: "r-seq" }, items: {} }');
+check('ligne de référence choisie à la main', run('progSequences(P,0).map(a=>a.id)'), ['s1']);
+exec('P.progression = { lignes: { 0: "ligne-supprimee" }, items: {} }');
+check('ligne choisie puis supprimée du plan : retour au choix automatique', run('progLigneRef(P,0).id'), 'r-th');
+exec('delete P.progression');
+
+console.log('\n[B] Saisie, statut, niveau précédent');
+check('rien de saisi : à remplir', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'vide');
+check('lire la progression ne crée rien dans le plan', run('"progression" in P'), false);
+exec('progEcrire("ch1", it => { it.objectif = "Rénover la perceuse"; })');
+check('un objectif seul : en cours', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'encours');
+exec('["C1","C2","C3","C4","C10","C11","C12"].forEach(c => progFixerNiveau("ch1", c, 2))');
+check('objectif + un niveau par compétence prévue : complète', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'complete');
+check('bilan de l année', run('progBilan(P,0)'), { total: 3, completes: 1 });
+check('le plan est marqué à enregistrer', run('dirty.has("x")'), true);
+exec('progFixerNiveau("ch2", "C1", 3)');
+check('niveau précédent : celui de la séquence d avant', run('progPrecedent(P,0,progSequences(P,0)[1],"C1")'), 2);
+check('... pas de précédent pour la première séquence', run('progPrecedent(P,0,progSequences(P,0)[0],"C1")'), 0);
+check('... le plus récent pour la troisième', run('progPrecedent(P,0,progSequences(P,0)[2],"C1")'), 3);
+check('une compétence notée sans être prévue reste affichée', run('progCompsDe(P,0,progSequences(P,0)[1])'), ['C1', 'C5', 'C13']);
+exec('progFixerNiveau("ch2", "C1", 0)');
+check('effacer le dernier niveau retire la fiche vide', run('"ch2" in P.progression.items'), false);
+exec('progEcrire("ch1", it => { it.objectif = "   "; })');
+check('un champ vidé n est pas gardé', run('"objectif" in P.progression.items.ch1'), false);
+
+console.log('\n[C] Droits');
+check('équipe du plan : la progression est visible et modifiable', run('[progVisible(), progModifiable()]'), [true, true]);
+exec('DB.meta.x = { canEdit: false, level: 0, shared: true }');
+check('lecteur du plan : visible, non modifiable', run('[progVisible(), progModifiable()]'), [true, false]);
+check('... et rien ne s écrit', run('[progFixerNiveau("ch1","C1",4), P.progression.items.ch1.niveaux.C1]'), [false, 2]);
+exec('DB.meta.x = { canEdit: false, level: 0, shared: false }');
+check('plan publié, compte sans rôle : pas de progression', run('progVisible()'), false);
+exec('progVue = "prog"; progApresRender()');
+check('... et la vue revient au plan', run('progVue'), 'plan');
+
+console.log('\n' + (failures ? failures + ' verification(s) en echec' : 'Toutes les verifications passent'));
+process.exit(failures ? 1 : 0);

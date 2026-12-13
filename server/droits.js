@@ -28,6 +28,21 @@ function mesIdentifiants(plan, email) {
     .filter(t => objet(t) && String(t.email || '').trim().toLowerCase() === moi && t.id)
     .map(t => t.id);
 }
+/* Progression pédagogique (plan.progression) : document de travail de l'équipe du plan.
+   - Qui a un rôle sur le plan (lecteur compris) la lit ; les autres comptes, qui ne
+     voient le plan que parce qu'il est publié, ne la reçoivent pas (sansProgression).
+   - Contributeur, éditeur et responsable la modifient : elle suit donc l'envoi. */
+function sansProgression(data) {
+  if (!objet(data) || !('progression' in data)) return data;
+  const copie = Object.assign({}, data);
+  delete copie.progression;
+  return copie;
+}
+function reporterProgression(res, recu) {
+  if (objet(recu) && objet(recu.progression)) res.progression = recu.progression;
+  return res;
+}
+
 const estAMoi = (bloc, ids) => objet(bloc) && tableau(bloc.teachers).some(id => ids.includes(id));
 
 /* Éditeur : le contenu vient de l'envoi, la structure reste celle de la base. */
@@ -49,7 +64,7 @@ function fusionEditeur(ancien, recu) {
       bands: Array.isArray(yr.bands) ? yr.bands.filter(objet) : tableau(y.bands)
     });
   });
-  return res;
+  return reporterProgression(res, recu);
 }
 
 /* Fusionne une liste de blocs rangés dans des « cases » (les lignes d'une année,
@@ -104,7 +119,7 @@ function fusionContributeur(ancien, recu, email) {
       bands: bandes
     });
   });
-  return res;
+  return reporterProgression(res, recu);
 }
 
-module.exports = { ROLES, NIVEAU, mesIdentifiants, fusionEditeur, fusionContributeur };
+module.exports = { ROLES, NIVEAU, mesIdentifiants, fusionEditeur, fusionContributeur, sansProgression };

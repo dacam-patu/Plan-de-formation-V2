@@ -467,7 +467,7 @@ const tacheLabel=code=>{const t=refOf(plan).taches.find(x=>x.code===code);return
    ========================================================================= */
 function render(){
   renderPlanPicker();
-  if(!plan){ applyPermissions(); renderEmptyState(); return; }
+  if(!plan){ applyPermissions(); renderEmptyState(); if(typeof progApresRender==="function") progApresRender(); return; }
   applyPermissions();
   renderYearTabs();
   renderTypography();
@@ -476,6 +476,7 @@ function render(){
   $("#zoomVal").textContent = zoom+"%";
   document.documentElement.style.setProperty("--wcol",((plan.colWidth||48)*zoom/100)+"px");
   renderGrid();
+  if(typeof progApresRender==="function") progApresRender();   // interrupteur Plan / Progression (progression.js)
 }
 
 /* Verrouille l'interface en lecture seule si l'utilisateur n'a pas le droit d'éditer */
@@ -2776,6 +2777,8 @@ function wire(){
   $("#fsDown").onclick=()=>setPlanFontSize((plan?plan.fontSize:12)-1);
   $("#btnTeachers").onclick=e=>{ e.stopPropagation(); if(!plan){toast("Créez ou restaurez un plan d'abord.");return;} openTeacherManager(); };
   $("#teacherFilter").onchange=e=>{ filterTeacher=e.target.value; renderGrid(); };
+
+  if(typeof progWire==="function") progWire();   // vue Progression (progression.js)
 
   $("#drawerClose").onclick=closeDrawer;
   $("#fCancel").onclick=closeDrawer;

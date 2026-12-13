@@ -207,3 +207,22 @@ cd server && npm install && npm test   # l'API
 ## 📄 Licence / Auteur
 
 Projet personnel — **David CAMALON**. Réutilisation et adaptation libres pour un usage pédagogique.
+
+## Progression pédagogique (vue réservée à l'équipe)
+
+Le plan de formation reste le document de communication. L'interrupteur **🗓 Plan / 📈 Progression**
+(sous la barre du haut) ouvre le document de travail de l'équipe :
+
+- **Séquences** : une fiche par case de la ligne de référence du plan (par défaut « Thématiques »,
+  modifiable en haut à droite). On y note l'objectif, les savoirs nouveaux, les trois évaluations,
+  la remédiation, les ajustements après bilan, et le **niveau attendu** (1 à 4) de chaque compétence
+  que le plan prévoit sur ces semaines.
+- **Synthèse des compétences** : le tableau compétences × séquences. Un clic sur une case fait
+  défiler le niveau ; un niveau plus bas qu'à la séquence précédente est signalé.
+
+La progression est rangée dans le plan (`plan.progression`), donc enregistrée, sauvegardée et exportée
+en JSON avec lui. Elle suit le plan : déplacer ou renommer une case déplace ou renomme sa séquence.
+
+Qui la voit : le créateur du plan, les administrateurs et les comptes qui ont un rôle sur le plan
+(lecteur compris, en lecture seule). Un compte qui ne voit le plan que parce qu'il est publié ne la
+reçoit pas : le serveur la retire de sa réponse (`server/droits.js`). Code : `progression.js`.

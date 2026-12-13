@@ -422,19 +422,28 @@ function progChoisirFichiers(id){
   inp.addEventListener("change", () => { if(inp.files && inp.files.length) progImporterFichiers(id, inp.files); });
   inp.click();
 }
+/* Bloc d'un TP rattaché : reprend les rubriques et les intitulés de CPRO. */
 function progHtmlTP(it, edit){
   const tps = (it && it.tps) || []; if(!tps.length) return "";
+  const lignes = s => esc(s).split(" · ").join("<br>");                 // le · sépare les lignes d'origine
+  const rub = (titre, contenu) => contenu ? `<div class="pg-rub"><h5>${titre}</h5><div>${contenu}</div></div>` : "";
   return `<div class="pg-tps"><h4>TP rattachés <span>${tps.length}</span></h4>` + tps.map((tp, i) => {
     const cs = (tp.comps || []).map(c => `<i class="nv0" title="${esc(compLabel(c))}">${esc(c)}</i>`).join("");
     const cr = Object.entries(tp.criteres || {});
-    return `<details class="pg-tp"><summary><span class="pg-tp-ti">${esc(tp.titre || "(sans titre)")}</span>${cs ? `<span class="pg-tp-cs">${cs}</span>` : ""}${edit ? `<button type="button" class="pg-tp-x" data-pg-act="retirerTP" data-i="${i}" title="Retirer ce TP de la séquence">✕</button>` : ""}</summary>
-      ${tp.pb ? `<p class="pg-tp-pb">${esc(tp.pb)}</p>` : ""}
-      ${tp.secteurs && tp.secteurs.length ? `<p class="pg-tp-l"><b>Secteur :</b> ${tp.secteurs.map(L => `<span title="${esc(PROG_SECTEURS[L][1])}">${esc(PROG_SECTEURS[L][0])}</span>`).join(", ")}</p>` : ""}
-      ${cr.length ? `<dl class="pg-tp-cr">${cr.map(([c, ts]) => `<dt title="${esc(compLabel(c))}">${esc(c)}</dt><dd>${ts.map(esc).join("<br>")}</dd>`).join("")}</dl>` : ""}
-      ${tp.savoirs ? `<p class="pg-tp-l"><b>Connaissances :</b> ${esc(tp.savoirs)}</p>` : ""}
-      ${tp.taches && tp.taches.length ? `<p class="pg-tp-l"><b>Tâches :</b> ${tp.taches.map(t => `<span title="${esc(tacheLabel(t))}">${esc(t)}</span>`).join(", ")}</p>` : ""}
-      ${tp.mat ? `<p class="pg-tp-l"><b>Matériel :</b> ${esc(tp.mat)}</p>` : ""}
-      ${tp.liens ? `<p class="pg-tp-l"><b>Liens :</b> ${esc(tp.liens)}</p>` : ""}
+    const secteur = (tp.secteurs || []).map(L => `<span title="${esc(PROG_SECTEURS[L][0])}">${esc(PROG_SECTEURS[L][1])}</span>`).join("<br>");
+    const liaison = (cr.length ? `<dl class="pg-tp-cr">${cr.map(([c, ts]) => `<dt title="${esc(compLabel(c))}">${esc(c)}</dt><dd>${ts.map(esc).join("<br>")}</dd>`).join("")}</dl>` : "")
+      + (tp.taches && tp.taches.length ? `<p class="pg-tp-t">Tâches : ${tp.taches.map(t => `<span title="${esc(tacheLabel(t))}">${esc(t)}</span>`).join(", ")}</p>` : "");
+    return `<details class="pg-tp" open><summary><span class="pg-tp-ti">${esc(tp.titre || "(sans titre)")}</span>${cs ? `<span class="pg-tp-cs">${cs}</span>` : ""}${edit ? `<button type="button" class="pg-tp-x" data-pg-act="retirerTP" data-i="${i}" title="Retirer ce TP de la séquence">✕</button>` : ""}</summary>
+      <div class="pg-tp-body">
+        ${rub("Secteur(s) d'activité", secteur)}
+        ${rub("Description du contexte / Mise en situation professionnelle", lignes(tp.mise))}
+        ${rub("Problématique liée au métier / Missions à réaliser", lignes(tp.pb))}
+        ${rub("Liaison avec le référentiel", liaison)}
+        ${rub("Connaissances associées", lignes(tp.savoirs))}
+        ${rub("Matériels et/ou logiciels utilisés", lignes(tp.mat))}
+        ${rub("Liens associés au scénario", lignes(tp.liens))}
+        ${rub("Espace(s) de formation", lignes(tp.ress))}
+      </div>
     </details>`;
   }).join("") + `</div>`;
 }

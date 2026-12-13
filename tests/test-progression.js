@@ -108,6 +108,7 @@ check('TP : compétences traduites et triées', run('TP.comps'), ['C1', 'C11']);
 check('TP : critères regroupés par compétence', run('TP.criteres'), { C1: ['analyse OK', 'trajet OK'], C11: ['dossier complet'] });
 check('TP : tâches traduites et triées', run('TP.taches'), ['T 1-1', 'T 2-6']);
 check('TP : problématique et matériel en texte', [run('TP.pb'), run('TP.mat')], ['Préparer le chantier.', 'Pince · Tournevis']);
+check('TP : mise en situation et ressources lues', [run('TP.mise'), run('"ress" in TP')], ['Mise.', true]);
 exec('progAttacherTP("ch3", TP)');   // ch3 n a aucune compétence prévue au plan
 check('rattaché : le TP est sous la séquence', run('(P.progression.items.ch3.tps||[]).length'), 1);
 check('rattaché : compétences ajoutées au tableau', run('P.progression.items.ch3.plus'), ['C1', 'C11']);

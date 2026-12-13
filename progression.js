@@ -39,6 +39,17 @@ const PROG_CHAMPS = [
   ["remediation", "Remédiation / approfondissement", "Pour les élèves en difficulté, et pour ceux en avance"],
   ["ajustements", "Ajustements après bilan", "Ce qu'on change pour la suite"]
 ];
+/* Secteurs d'activité du référentiel (Annexe II) ; CPRO les code A..F (champ domainechoice),
+   ou en nombres 0..5 (champ secteurs, même ordre). [libellé court, libellé complet] */
+const PROG_SECTEUR_LETTRES = "ABCDEF";
+const PROG_SECTEURS = {
+  A: ["Réseaux", "Secteur des réseaux"],
+  B: ["Infrastructures", "Secteur des infrastructures"],
+  C: ["Quartiers", "Secteur des quartiers, des zones d'activités"],
+  D: ["Bâtiments", "Secteur des bâtiments (résidentiels, tertiaires et industriels)"],
+  E: ["Industrie", "Secteur de l'industrie"],
+  F: ["Systèmes énergétiques", "Secteur des systèmes énergétiques autonomes et embarqués"]
+};
 
 /* ---------- Droits ---------- */
 function progVisible(id){
@@ -367,10 +378,15 @@ function progScproToTP(j, src){
   const crit = {}; comps.forEach(c => { if(criteres[c]) crit[c] = criteres[c]; });  // même ordre que les compétences
   const taches = [...new Set(((j.competences && j.competences.taches) || []).map(progScproTache).filter(Boolean))]
     .sort((a, b) => refOf(plan).taches.findIndex(x => x.code === a) - refOf(plan).taches.findIndex(x => x.code === b));
+  const dc = (j.competences && j.competences.domainechoice) || [];
+  const sn = (j.competences && j.competences.secteurs) || [];
+  const lettres = Array.isArray(dc) && dc.length ? dc.map(x => String(x).toUpperCase())
+    : (Array.isArray(sn) ? sn.map(n => PROG_SECTEUR_LETTRES[n]) : []);
+  const secteurs = [...new Set(lettres)].filter(L => PROG_SECTEURS[L]);
   return { src: String(src || "").slice(0, 120), titre: String(j.titre || "").trim(),
     pb: progStripHtml(j.problematique), mise: progStripHtml(j.description),
-    comps, criteres: crit, taches, mat: progStripHtml(j.materielsinuse),
-    liens: progStripHtml(j.liensassocies), ress: progStripHtml(j.ressources) };
+    comps, criteres: crit, taches, secteurs, savoirs: progStripHtml(j.connaissancesassociees),
+    mat: progStripHtml(j.materielsinuse), liens: progStripHtml(j.liensassocies), ress: progStripHtml(j.ressources) };
 }
 function progAttacherTP(id, tp){
   const a = progSequences(plan, activeYear).find(x => x.id === id);
@@ -382,6 +398,7 @@ function progAttacherTP(id, tp){
     it.plus = it.plus || [];
     tp.comps.forEach(c => { if(!it.plus.includes(c) && !prevues.includes(c)) it.plus.push(c); });
     if(!String(it.objectif || "").trim() && tp.pb) it.objectif = tp.pb;
+    if(!String(it.savoirs || "").trim() && tp.savoirs) it.savoirs = tp.savoirs;
   });
 }
 async function progImporterFichiers(id, files){
@@ -412,7 +429,9 @@ function progHtmlTP(it, edit){
     const cr = Object.entries(tp.criteres || {});
     return `<details class="pg-tp"><summary><span class="pg-tp-ti">${esc(tp.titre || "(sans titre)")}</span>${cs ? `<span class="pg-tp-cs">${cs}</span>` : ""}${edit ? `<button type="button" class="pg-tp-x" data-pg-act="retirerTP" data-i="${i}" title="Retirer ce TP de la séquence">✕</button>` : ""}</summary>
       ${tp.pb ? `<p class="pg-tp-pb">${esc(tp.pb)}</p>` : ""}
+      ${tp.secteurs && tp.secteurs.length ? `<p class="pg-tp-l"><b>Secteur :</b> ${tp.secteurs.map(L => `<span title="${esc(PROG_SECTEURS[L][1])}">${esc(PROG_SECTEURS[L][0])}</span>`).join(", ")}</p>` : ""}
       ${cr.length ? `<dl class="pg-tp-cr">${cr.map(([c, ts]) => `<dt title="${esc(compLabel(c))}">${esc(c)}</dt><dd>${ts.map(esc).join("<br>")}</dd>`).join("")}</dl>` : ""}
+      ${tp.savoirs ? `<p class="pg-tp-l"><b>Connaissances :</b> ${esc(tp.savoirs)}</p>` : ""}
       ${tp.taches && tp.taches.length ? `<p class="pg-tp-l"><b>Tâches :</b> ${tp.taches.map(t => `<span title="${esc(tacheLabel(t))}">${esc(t)}</span>`).join(", ")}</p>` : ""}
       ${tp.mat ? `<p class="pg-tp-l"><b>Matériel :</b> ${esc(tp.mat)}</p>` : ""}
       ${tp.liens ? `<p class="pg-tp-l"><b>Liens :</b> ${esc(tp.liens)}</p>` : ""}

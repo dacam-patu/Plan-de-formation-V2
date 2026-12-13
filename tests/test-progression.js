@@ -115,6 +115,16 @@ check('rattaché : objectif vide pré-rempli par la problématique', run('P.prog
 check('rattaché : compétences visibles dans la séquence', run('progCompsDe(P,0,progSequences(P,0)[2])'), ['C1', 'C11']);
 exec('progAttacherTP("ch3", progScproToTP(SC, "TP essai.scpro"))');  // même fichier -> pas de doublon
 check('ré-import du même fichier : pas de doublon', run('P.progression.items.ch3.tps.length'), 1);
+exec(`
+  var SC2 = { titre:"TP2", problematique:"", connaissancesassociees:"<p>Loi d'Ohm</p><p>Schéma unifilaire</p>",
+    competences:{ domainechoice:["D"], secteurs:[3], taches:[], competences:{ liste:["AABB"], AABB:[] } } };
+  var TP2 = progScproToTP(SC2, "tp2.scpro");
+`);
+check('TP : secteur lu depuis domainechoice (D = Bâtiments)', [run('TP2.secteurs'), run('PROG_SECTEURS[TP2.secteurs[0]][0]')], [['D'], 'Bâtiments']);
+check('TP : connaissances (savoirs) en texte', run('TP2.savoirs'), "Loi d'Ohm · Schéma unifilaire");
+check('TP : secteur déduit des numéros si pas de lettres', run('progScproToTP({competences:{domainechoice:[],secteurs:[2,4],competences:{liste:[]}}}, "z").secteurs'), ['C', 'E']);
+exec('progAttacherTP("ch2", TP2)');
+check('rattaché : « Savoirs nouveaux » vide pré-rempli par les connaissances', run('P.progression.items.ch2.savoirs'), "Loi d'Ohm · Schéma unifilaire");
 
 console.log('\n' + (failures ? failures + ' verification(s) en echec' : 'Toutes les verifications passent'));
 process.exit(failures ? 1 : 0);

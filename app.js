@@ -467,7 +467,8 @@ const tacheLabel=code=>{const t=refOf(plan).taches.find(x=>x.code===code);return
    ========================================================================= */
 function render(){
   renderPlanPicker();
-  if(!plan){ applyPermissions(); renderEmptyState(); if(typeof progApresRender==="function") progApresRender(); return; }
+  if(!plan){ document.title = "Plan de formation"; applyPermissions(); renderEmptyState(); if(typeof progApresRender==="function") progApresRender(); return; }
+  document.title = "Plan de formation — " + plan.name;
   applyPermissions();
   renderYearTabs();
   renderTypography();

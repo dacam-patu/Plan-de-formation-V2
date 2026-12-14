@@ -424,8 +424,9 @@ table.pg-ex{border-collapse:collapse;width:100%;table-layout:fixed}
   body.print-prog .pg-thead,body.print-prog .pg-tableau .pg-carte>header{gap:0;border-bottom:1px solid #888}
   body.print-prog .pg-thead>span,body.print-prog .pg-tableau .pg-carte>header>span{border-right:1px solid #bbb;padding:3px 6px}
   body.print-prog .pg-thead>span:last-child,body.print-prog .pg-tableau .pg-carte>header>span:last-child{border-right:0}
-  /* garder la colonne du chevron (vide) pour aligner les lignes sur l'en-tête */
-  body.print-prog .pg-tableau .pg-carte>header>.pg-chevron{display:inline-block!important;visibility:hidden}
+  /* garder la colonne du chevron (vide) pour aligner les lignes sur l'en-tête, sans trait */
+  body.print-prog .pg-tableau .pg-carte>header>.pg-chevron{display:inline-block!important;visibility:hidden;border-right:0}
+  body.print-prog .pg-thead>span:first-child{border-right:0}
   body.print-prog .pg-tableau .pg-carte{border-top:1px solid #888}
   body.print-prog .pg-tableau .pg-periode,body.print-prog .pg-tableau .pg-jalon{border-top:1px solid #888;border-radius:0}
   /* Un scénario par feuille : chaque scénario suivant démarre sur une nouvelle page */

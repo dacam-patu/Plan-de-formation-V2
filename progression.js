@@ -814,7 +814,10 @@ function progPngDims(b){
 }
 function progBlocsDocx(blocs, logo, illus){
   const run = (s, o) => { o = o || {}; return `<w:r><w:rPr>${o.b ? "<w:b/>" : ""}${o.i ? "<w:i/>" : ""}${o.sz ? `<w:sz w:val="${o.sz}"/><w:szCs w:val="${o.sz}"/>` : ""}${o.color ? `<w:color w:val="${o.color}"/>` : ""}</w:rPr><w:t xml:space="preserve">${esc(s || "")}</w:t></w:r>`; };
-  const para = (inner, o) => { o = o || {}; return `<w:p><w:pPr>${o.align ? `<w:jc w:val="${o.align}"/>` : ""}${(o.spB || o.spA) ? `<w:spacing${o.spB ? ` w:before="${o.spB}"` : ""}${o.spA != null ? ` w:after="${o.spA}"` : ""}/>` : ""}</w:pPr>${inner}</w:p>`; };
+  /* Interligne simple (line 240, auto) et « après » nul par défaut, pour un document compact. */
+  const para = (inner, o) => { o = o || {};
+    const sp = `<w:spacing${o.spB ? ` w:before="${o.spB}"` : ""} w:after="${o.spA != null ? o.spA : 0}" w:line="240" w:lineRule="auto"/>`;
+    return `<w:p><w:pPr>${o.align ? `<w:jc w:val="${o.align}"/>` : ""}${sp}</w:pPr>${inner}</w:p>`; };
   const pb = `<w:p><w:r><w:br w:type="page"/></w:r></w:p>`;
   /* Un dessin « inline » centré, pour une image embarquée (rId). */
   const dessin = (rId, cx, cy, picId, nom) => `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="240"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${picId}" name="${nom}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${picId}" name="${nom}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
@@ -841,12 +844,12 @@ function progBlocsDocx(blocs, logo, illus){
         + (illus && illus.bytes ? imgIllus() : "")
         + bl.meta.map(m => para(run(m, { sz: 24 }), { align: "center", spA: 120 })).join("");
       case "pb": return pb;
-      case "h2": return para(run(bl.x, { b: true, sz: 28, color: "1F3864" }), { spB: 240, spA: 80 });
-      case "p": return para(run(bl.x, { b: bl.b, sz: 22 }), { spA: 80 });
-      case "ul": return bl.items.map(i => para(run("•  " + i, { sz: 22 }), { spA: 40 })).join("");
-      case "champ": return para(run(bl.label, { b: true, sz: 22, color: "1F3864" }), { spB: 120, spA: 0 })
+      case "h2": return para(run(bl.x, { b: true, sz: 28, color: "1F3864" }), { spB: 160, spA: 40 });
+      case "p": return para(run(bl.x, { b: bl.b, sz: 22 }), { spA: 40 });
+      case "ul": return bl.items.map(i => para(run("•  " + i, { sz: 22 }), { spA: 20 })).join("");
+      case "champ": return para(run(bl.label, { b: true, sz: 22, color: "1F3864" }), { spB: 80, spA: 0 })
         + bl.lignes.map(l => para(run("–  " + l, { sz: 22 }), { spA: 0 })).join("");
-      case "q": return para(run("▢  " + bl.x, { b: true, sz: 22 }), { spB: 160, spA: 480 });
+      case "q": return para(run("▢  " + bl.x, { b: true, sz: 22 }), { spB: 120, spA: 300 });
       case "grille": return grille(bl.comps);
       default: return "";
     }

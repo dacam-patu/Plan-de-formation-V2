@@ -64,10 +64,10 @@ exec('delete P.progression');
 console.log('\n[B] Saisie, statut, niveau précédent');
 check('rien de saisi : à remplir', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'vide');
 check('lire la progression ne crée rien dans le plan', run('"progression" in P'), false);
-exec('progEcrire("ch1", it => { it.objectif = "Rénover la perceuse"; })');
-check('un objectif seul : en cours', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'encours');
+exec('progScnNouveau("ch1")');
+check('un scénario seul : en cours', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'encours');
 exec('["C1","C2","C3","C4","C10","C11","C12"].forEach(c => progFixerNiveau("ch1", c, 2))');
-check('objectif + un niveau par compétence prévue : complète', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'complete');
+check('un scénario + un niveau par compétence prévue : complète', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'complete');
 check('bilan de l année', run('progBilan(P,0)'), { total: 3, completes: 1 });
 check('le plan est marqué à enregistrer', run('dirty.has("x")'), true);
 exec('progFixerNiveau("ch2", "C1", 3)');
@@ -96,7 +96,7 @@ check('code compétence : 3e lettre -> numéro', [run('progScproComp("AAAD")'), 
 check('code compétence hors plage ou tâche : ignoré', [run('progScproComp("AAZB")'), run('progScproComp("ZZAA")')], [null, null]);
 check('code tâche : ZZ[acte][n] -> "T a-n"', [run('progScproTache("ZZAA")'), run('progScproTache("ZZBF")'), run('progScproTache("ZZEB")')], ['T 1-1', 'T 2-6', 'T 5-2']);
 check('tâche inexistante au référentiel : ignorée', run('progScproTache("ZZAF")'), null);
-check('HTML nettoyé en texte', run('progStripHtml("<p>Pince</p><p>Tournevis</p>")'), 'Pince · Tournevis');
+check('HTML nettoyé en texte', run('progStripHtml("<p>Pince</p><p>Tournevis</p>")'), 'Pince\nTournevis');
 exec(`
   var SC = { titre:"TP essai", problematique:"<p>Préparer le chantier.</p>", description:"<p>Mise.</p>",
     materielsinuse:"<p>Pince</p><p>Tournevis</p>", liensassocies:"", ressources:"",
@@ -107,7 +107,7 @@ exec(`
 check('TP : compétences traduites et triées', run('TP.comps'), ['C1', 'C11']);
 check('TP : critères regroupés par compétence', run('TP.criteres'), { C1: ['analyse OK', 'trajet OK'], C11: ['dossier complet'] });
 check('TP : tâches traduites et triées', run('TP.taches'), ['T 1-1', 'T 2-6']);
-check('TP : problématique et matériel en texte', [run('TP.pb'), run('TP.mat')], ['Préparer le chantier.', 'Pince · Tournevis']);
+check('TP : problématique et matériel en texte', [run('TP.pb'), run('TP.mat')], ['Préparer le chantier.', 'Pince\nTournevis']);
 check('TP : mise en situation et ressources lues', [run('TP.mise'), run('"ress" in TP')], ['Mise.', true]);
 exec('progAttacherTP("ch3", TP)');   // ch3 n a aucune compétence prévue au plan
 check('rattaché : le TP est sous la séquence', run('(P.progression.items.ch3.tps||[]).length'), 1);
@@ -122,10 +122,22 @@ exec(`
   var TP2 = progScproToTP(SC2, "tp2.scpro");
 `);
 check('TP : secteur lu depuis domainechoice (D = Bâtiments)', [run('TP2.secteurs'), run('PROG_SECTEURS[TP2.secteurs[0]][0]')], [['D'], 'Bâtiments']);
-check('TP : connaissances (savoirs) en texte', run('TP2.savoirs'), "Loi d'Ohm · Schéma unifilaire");
+check('TP : connaissances (savoirs) en texte', run('TP2.savoirs'), "Loi d'Ohm\nSchéma unifilaire");
 check('TP : secteur déduit des numéros si pas de lettres', run('progScproToTP({competences:{domainechoice:[],secteurs:[2,4],competences:{liste:[]}}}, "z").secteurs'), ['C', 'E']);
 exec('progAttacherTP("ch2", TP2)');
-check('rattaché : « Savoirs nouveaux » vide pré-rempli par les connaissances', run('P.progression.items.ch2.savoirs'), "Loi d'Ohm · Schéma unifilaire");
+check('rattaché : « Savoirs nouveaux » vide pré-rempli par les connaissances', run('P.progression.items.ch2.savoirs'), "Loi d'Ohm\nSchéma unifilaire");
+
+console.log('\n[E] Scénarios éditables (créés dans l\'appli)');
+exec('delete P.progression');
+check('rubrique multi-lignes : « \\n » et « · » séparent', run('progLignes("Pince\\nTournevis · Maillet")'), ['Pince', 'Tournevis', 'Maillet']);
+exec('progScnNouveau("ch1")');
+check('créer : un scénario ajouté à la séquence', run('P.progression.items.ch1.tps.length'), 1);
+check('créer : scénario marqué « créé » (src scn_…)', run('/^scn_/.test(P.progression.items.ch1.tps[0].src)'), true);
+check('créer : statut « en cours » (scénario sans tous les niveaux)', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'encours');
+exec('progScnMaj("ch1", 0, sc => { sc.titre = "Maintenance barrière"; sc.secteurs = ["D"]; sc.comps = ["C8","C9"]; })');
+check('éditer : titre et secteur enregistrés', run('[P.progression.items.ch1.tps[0].titre, P.progression.items.ch1.tps[0].secteurs]'), ['Maintenance barrière', ['D']]);
+check('liaison : compétences du scénario visibles dans la séquence', run('progCompsDe(P,0,progSequences(P,0)[0]).indexOf("C8") >= 0'), true);
+exec('delete P.progression');
 
 console.log('\n' + (failures ? failures + ' verification(s) en echec' : 'Toutes les verifications passent'));
 process.exit(failures ? 1 : 0);

@@ -428,6 +428,9 @@ table.pg-ex{border-collapse:collapse;width:100%;table-layout:fixed}
   body.print-prog .pg-tableau .pg-carte>header>.pg-chevron{display:inline-block!important;visibility:hidden}
   body.print-prog .pg-tableau .pg-carte{border-top:1px solid #888}
   body.print-prog .pg-tableau .pg-periode,body.print-prog .pg-tableau .pg-jalon{border-top:1px solid #888;border-radius:0}
+  /* Un scénario par feuille : chaque scénario suivant démarre sur une nouvelle page */
+  body.print-prog .pg-tps .pg-tp{break-inside:avoid}
+  body.print-prog .pg-tps .pg-tp + .pg-tp{break-before:page}
 }
 
 /* ---------- Import de TP CPRO (.scpro) ---------- */

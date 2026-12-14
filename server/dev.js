@@ -15,7 +15,9 @@ const PORT = Number(process.env.PORT) || 8765;
 (async () => {
   const db = new PGlite(path.join(__dirname, '.dev-data'));
   await db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
-  const app = createApp({ query: (sql, params) => db.query(sql, params), staticDir: path.join(__dirname, '..'), sendMail: envoyer });
+  const filesDir = path.join(__dirname, '.dev-fichiers');
+  fs.mkdirSync(filesDir, { recursive: true });
+  const app = createApp({ query: (sql, params) => db.query(sql, params), staticDir: path.join(__dirname, '..'), filesDir, sendMail: envoyer });
   http.createServer(app).listen(PORT, '127.0.0.1', () =>
     console.log(`Plan de formation (essai local) : http://localhost:${PORT}`));
 })();

@@ -52,6 +52,17 @@ const PROG_SECTEURS = {
   F: ["Systèmes énergétiques", "Secteur des systèmes énergétiques autonomes et embarqués"]
 };
 
+/* Pièces jointes d'un scénario : 30 Mo au total par scénario. Les octets sont
+   rangés par le serveur (hors du bloc JSON du plan) ; le scénario ne garde que
+   { id, nom, type, taille }. */
+const PROG_FICHIER_MAX = 30 * 1024 * 1024;
+function progOctets(n){ n = +n || 0;
+  if(n < 1024) return n + " o";
+  if(n < 1048576) return (n / 1024).toFixed(0) + " Ko";
+  return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " Mo"; }
+function progFichiersTotal(sc){ return (((sc && sc.fichiers) || [])).reduce((s, f) => s + (+f.taille || 0), 0); }
+function progFichierUrl(fid){ return "api/plans/" + encodeURIComponent(DB.currentId) + "/fichiers/" + encodeURIComponent(fid); }
+
 /* ---------- Droits ---------- */
 function progVisible(id){
   id = id || (DB && DB.currentId);
@@ -415,6 +426,63 @@ function progChoisirFichiers(id){
   inp.addEventListener("change", () => { if(inp.files && inp.files.length) progImporterFichiers(id, inp.files); });
   inp.click();
 }
+/* ---------- Pièces jointes (fichiers) d'un scénario ---------- */
+function progChoisirRessources(id, i){
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.multiple = true;
+  inp.addEventListener("change", () => { if(inp.files && inp.files.length) progTeleverserFichiers(id, i, inp.files); });
+  inp.click();
+}
+async function progTeleverserFichiers(id, i, fileList){
+  if(!progModifiable()) return;
+  const it = progItem(plan, id), sc = it.tps && it.tps[i]; if(!sc) return;
+  let total = progFichiersTotal(sc), ok = 0, trop = 0, err = 0;
+  for(const f of Array.from(fileList)){
+    if(f.size > PROG_FICHIER_MAX || total + f.size > PROG_FICHIER_MAX){ trop++; continue; }
+    try{
+      const url = "api/plans/" + encodeURIComponent(DB.currentId) + "/fichiers?nom="
+        + encodeURIComponent(f.name) + "&type=" + encodeURIComponent(f.type || "");
+      const r = await fetch(url, { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/octet-stream" }, body: f });
+      const j = await r.json().catch(() => null);
+      if(!r.ok || !j || !j.id) throw new Error((j && j.error) || ("erreur " + r.status));
+      progScnMaj(id, i, s => { s.fichiers = Array.isArray(s.fichiers) ? s.fichiers : [];
+        s.fichiers.push({ id: j.id, nom: j.nom, type: j.type, taille: j.taille }); });
+      total += j.taille; ok++;
+    }catch(e){ err++; console.warn("téléversement refusé :", f.name, e && e.message); }
+  }
+  renderProgression();
+  if(typeof toast === "function")
+    toast((ok ? ok + " fichier" + (ok > 1 ? "s" : "") + " ajouté" + (ok > 1 ? "s" : "") : "Aucun fichier ajouté")
+      + (trop ? " · " + trop + " trop volumineux (max 30 Mo / scénario)" : "")
+      + (err ? " · " + err + " en erreur" : ""));
+}
+async function progRetirerFichier(id, i, fid){
+  if(!progModifiable()) return;
+  try{
+    const r = await fetch(progFichierUrl(fid), { method: "DELETE", credentials: "same-origin" });
+    if(!r.ok && r.status !== 404){ const j = await r.json().catch(() => null);
+      if(typeof toast === "function") toast((j && j.error) || "Suppression impossible."); return; }
+  }catch(e){ if(typeof toast === "function") toast("Serveur injoignable."); return; }
+  progScnMaj(id, i, s => { s.fichiers = ((s.fichiers) || []).filter(x => x.id !== fid); if(!s.fichiers.length) delete s.fichiers; });
+  renderProgression();
+}
+/* Rubrique « Ressources (fichiers joints) », en lecture comme en édition. */
+function progHtmlFichiers(sc, edit, i){
+  const list = (sc && sc.fichiers) || [];
+  if(!edit && !list.length) return "";
+  const items = list.map(f => `<li><a href="${esc(progFichierUrl(f.id))}" download="${esc(f.nom)}" title="Télécharger">${esc(f.nom)}</a>`
+    + `<span class="pg-fich-t">${esc(progOctets(f.taille))}</span>`
+    + (edit ? `<button type="button" class="pg-fich-x" data-pg-act="retirerFichier" data-i="${i}" data-fid="${esc(f.id)}" title="Retirer ce fichier">✕</button>` : "")
+    + `</li>`).join("");
+  const total = progFichiersTotal(sc);
+  const barre = edit ? `<div class="pg-fich-add"><button type="button" data-pg-act="ajouterFichiers" data-i="${i}">⬆ Ajouter des fichiers</button>`
+    + `<span class="pg-fich-tot${total > PROG_FICHIER_MAX ? " plein" : ""}">${esc(progOctets(total))} / 30 Mo</span></div>` : "";
+  return `<div class="pg-rub pg-rub-fich"><h5>Ressources (fichiers joints)</h5>`
+    + (items ? `<ul class="pg-fich-l">${items}</ul>` : (edit ? `<p class="hint">Aucun fichier joint. Documents, PDF, schémas… — 30 Mo au total par scénario.</p>` : ""))
+    + barre + `</div>`;
+}
+
 /* Bloc d'un scénario en lecture seule : reprend les rubriques et les intitulés de CPRO. */
 function progHtmlTP(it, edit){
   const tps = (it && it.tps) || []; if(!tps.length) return `<p class="hint">Aucun scénario.</p>`;
@@ -436,6 +504,7 @@ function progHtmlTP(it, edit){
         ${rub("Matériels et/ou logiciels utilisés", lignes(tp.mat))}
         ${rub("Liens associés au scénario", lignes(tp.liens))}
         ${rub("Espace(s) de formation", lignes(tp.ress))}
+        ${progHtmlFichiers(tp, false, i)}
       </div>
     </details>`;
   }).join("") + `</div>`;
@@ -504,6 +573,7 @@ function progHtmlScnEditor(it){
         ${rub("mat", "Matériels et/ou logiciels utilisés", "")}
         ${rub("liens", "Liens associés au scénario", "")}
         ${rub("ress", "Espace(s) de formation", "")}
+        ${progHtmlFichiers(sc, true, i)}
       </div>
     </div>`;
   }).join("");
@@ -747,6 +817,8 @@ function progWire(){
       const quoi = act.dataset.pgAct, id = idDe(act);
       if(quoi === "imprimer") progImprimer();
       else if(quoi === "importTP" && id) progChoisirFichiers(id);
+      else if(quoi === "ajouterFichiers" && id) progChoisirRessources(id, +act.dataset.i);
+      else if(quoi === "retirerFichier" && id) progRetirerFichier(id, +act.dataset.i, act.dataset.fid);
       else if(quoi === "creerScenario" && id){ progScnNouveau(id); renderProgression(); }
       else if((quoi === "sujetWord" || quoi === "sujetPrint" || quoi === "exportScpro") && id){
         const it = progItem(plan, id), sc = it && it.tps && it.tps[+act.dataset.i];

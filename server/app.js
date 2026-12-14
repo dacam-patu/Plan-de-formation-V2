@@ -25,6 +25,9 @@ const MAX_INVITES = 50;                    // adresses par envoi d'invitation
 const RESET_PAUSE_SECONDS = 120;           // délai minimal entre deux e-mails pour un même compte
 const MAX_BODY = 8 * 1024 * 1024;          // un plan complet pèse quelques centaines de Ko
 const MAX_LOGO = 700 * 1024;               // ~400 Ko d'image une fois encodée en base64
+const MAX_FICHIER = 30 * 1024 * 1024;      // 30 Mo par fichier joint à un scénario
+const MAX_PLAN_FICHIERS = 1024 * 1024 * 1024; // garde-fou : 1 Go de pièces jointes par plan
+const NOM_FICHIER_MAX = 200;               // longueur du nom affiché
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -51,8 +54,28 @@ const DUMMY_HASH = bcrypt.hashSync('x', 10);
 
 /* `sendMail(config, {to, subject, text})` envoie un e-mail ; il est fourni par
    courriel.js en production et remplacé par un faux dans les tests. */
-function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
+function createApp({ query, staticDir, filesDir = null, trustProxy = false, sendMail = null }) {
   const q = async (sql, params) => (await query(sql, params)).rows;
+  /* Dossier des pièces jointes des scénarios. Chaque plan a son sous-dossier ;
+     chaque fichier = un UUID (les octets) + un ".meta" (nom, type, taille en JSON).
+     Les octets ne passent jamais par le bloc JSON du plan : le scénario ne garde
+     qu'une référence (voir plan.progression). */
+  const fichiersDir = filesDir || path.join(staticDir, '.fichiers');
+  const planDir = id => path.join(fichiersDir, id);
+  async function dossierTaille(dir) {
+    let total = 0;
+    let noms;
+    try { noms = await fs.promises.readdir(dir); } catch (e) { return 0; }
+    for (const n of noms) {
+      if (n.endsWith('.meta')) continue;
+      try { total += (await fs.promises.stat(path.join(dir, n))).size; } catch (e) {}
+    }
+    return total;
+  }
+  async function supprimerDossierPlan(id) {
+    if (!UUID.test(id)) return;
+    try { await fs.promises.rm(planDir(id), { recursive: true, force: true }); } catch (e) {}
+  }
 
   /* ---- messagerie ---- */
   async function mailConfig() {
@@ -369,6 +392,7 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
       if (!a || !a.view) return { ok: true };                    // déjà supprimé : rien à faire
       if (!a.owner) throw new HttpError(403, 'Seul un responsable du plan (ou un admin) peut le supprimer.');
       await q(`delete from plans where id = $1`, [params[0]]);
+      await supprimerDossierPlan(params[0]);      // et ses pièces jointes
       return { ok: true };
     }],
 
@@ -527,6 +551,89 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
     return host === req.headers.host || (trustProxy && host === req.headers['x-forwarded-host']);
   }
 
+  /* Lecture d'un corps binaire (téléversement de fichier), plafonné. */
+  function readRaw(req, max) {
+    return new Promise((resolve, reject) => {
+      const chunks = []; let size = 0;
+      req.on('data', c => {
+        size += c.length;
+        if (size > max) { reject(new HttpError(413, 'Fichier trop volumineux (30 Mo maximum par fichier).')); req.destroy(); return; }
+        chunks.push(c);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+  }
+  function nettoyerNom(v) {
+    const nom = String(v || '').replace(/[\r\n\t]/g, ' ').replace(/[\u0000-\u001f]/g, '').trim();
+    return nom.slice(0, NOM_FICHIER_MAX) || 'fichier';
+  }
+  function nettoyerType(v) {
+    const t = String(v || '').trim().toLowerCase();
+    return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(t) && t.length <= 150 ? t : 'application/octet-stream';
+  }
+
+  /* ---- pièces jointes des scénarios ----
+     POST   /api/plans/:id/fichiers?nom=&type=   (octets bruts)  -> {id,nom,type,taille}
+     GET    /api/plans/:id/fichiers/:fid         -> le fichier en téléchargement
+     DELETE /api/plans/:id/fichiers/:fid         -> supprime le fichier
+     Téléverser / supprimer : droit d'édition. Télécharger : être de l'équipe
+     du plan (un plan seulement publié ne donne pas accès aux pièces jointes). */
+  async function handleFichiers(req, res, planId, fid) {
+    const me = await currentUser(req);
+    if (!me) throw new HttpError(401, 'Session expirée — reconnectez-vous.');
+    if (req.method !== 'GET' && !sameOrigin(req)) throw new HttpError(403, 'Origine de la requête refusée.');
+
+    if (req.method === 'POST' && !fid) {
+      await requirePlan(planId, me, 'edit');
+      const url = new URL(req.url, 'http://localhost');
+      const nom = nettoyerNom(url.searchParams.get('nom'));
+      const type = nettoyerType(url.searchParams.get('type'));
+      const buf = await readRaw(req, MAX_FICHIER);
+      if (!buf.length) throw new HttpError(400, 'Fichier vide.');
+      const dir = planDir(planId);
+      await fs.promises.mkdir(dir, { recursive: true });
+      if ((await dossierTaille(dir)) + buf.length > MAX_PLAN_FICHIERS)
+        throw new HttpError(413, 'Ce plan a atteint la limite de pièces jointes.');
+      const id = crypto.randomUUID();
+      const meta = { nom, type, taille: buf.length };
+      await fs.promises.writeFile(path.join(dir, id), buf);
+      await fs.promises.writeFile(path.join(dir, id + '.meta'), JSON.stringify(meta));
+      return sendJson(res, 200, Object.assign({ id }, meta));
+    }
+
+    if (!fid || !UUID.test(fid)) throw new HttpError(404, 'Fichier introuvable.');
+    const fichier = path.join(planDir(planId), fid);
+
+    if (req.method === 'DELETE') {
+      await requirePlan(planId, me, 'edit');
+      await fs.promises.rm(fichier, { force: true });
+      await fs.promises.rm(fichier + '.meta', { force: true });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const a = await planAccess(planId, me);
+      if (!a || !a.view) throw new HttpError(404, 'Plan introuvable.');
+      if (a.niveau < 0) throw new HttpError(403, "Les pièces jointes ne sont accessibles qu'à l'équipe du plan.");
+      let meta = {};
+      try { meta = JSON.parse(await fs.promises.readFile(fichier + '.meta', 'utf8')); } catch (e) {}
+      let buf;
+      try { buf = await fs.promises.readFile(fichier); } catch (e) { throw new HttpError(404, 'Fichier introuvable.'); }
+      const nom = nettoyerNom(meta.nom);
+      const ascii = nom.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+      res.writeHead(200, {
+        'Content-Type': nettoyerType(meta.type),
+        'Content-Length': buf.length,
+        'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(nom)}`,
+        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'
+      });
+      res.end(req.method === 'HEAD' ? undefined : buf);
+      return;
+    }
+    throw new HttpError(405, 'Méthode non autorisée.');
+  }
+
   async function handleApi(req, res, pathname) {
     for (const [method, re, access, fn] of routes) {
       const m = re.exec(pathname);
@@ -561,7 +668,9 @@ function createApp({ query, staticDir, trustProxy = false, sendMail = null }) {
   return async function handle(req, res) {
     try {
       const pathname = new URL(req.url, 'http://localhost').pathname;
-      if (pathname === '/api' || pathname.startsWith('/api/')) await handleApi(req, res, pathname.slice(4));
+      const mFich = /^\/api\/plans\/([^/]+)\/fichiers(?:\/([^/]+))?$/.exec(pathname);
+      if (mFich) await handleFichiers(req, res, mFich[1], mFich[2]);
+      else if (pathname === '/api' || pathname.startsWith('/api/')) await handleApi(req, res, pathname.slice(4));
       else serveStatic(req, res, pathname);
     } catch (e) {
       if (res.headersSent) { res.end(); return; }

@@ -29,9 +29,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await sleep(2000);
     }
   }
+  const filesDir = process.env.FICHIERS_DIR || path.join(__dirname, '..', 'fichiers');
+  fs.mkdirSync(filesDir, { recursive: true });
   const app = createApp({
     query: (sql, params) => pool.query(sql, params),
     staticDir: path.join(__dirname, '..'),
+    filesDir,
     trustProxy: process.env.TRUST_PROXY === '1',
     sendMail: envoyer
   });

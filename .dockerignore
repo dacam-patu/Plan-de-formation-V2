@@ -5,4 +5,6 @@
 node_modules
 server/node_modules
 server/.dev-data
+server/.dev-fichiers
+fichiers
 tests

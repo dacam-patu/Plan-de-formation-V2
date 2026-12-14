@@ -120,6 +120,9 @@ Les adresses qui ont déjà un compte ne sont pas relancées, et 50 adresses au 
 > 💾 Les sauvegardes sont **sur le même VPS** que la base. Pensez à en copier une ailleurs de temps en temps :
 > `scp root@72.62.250.136:/opt/plan-de-formation/sauvegardes/plan_*.sql.gz .`
 
+> 📎 **Pièces jointes des scénarios** : elles ne sont **pas** dans la base, mais dans le volume Docker `plan-formation_fichiers` (monté sur `/data/fichiers` dans le conteneur). La sauvegarde nocturne ne copie que la base : pour sauvegarder aussi les fichiers, ajouter dans `sauvegarder.sh` une archive du volume, par exemple :
+> `docker run --rm -v plan-formation_fichiers:/f:ro -v /opt/plan-de-formation/sauvegardes:/s alpine tar czf /s/fichiers_$(date +%Y%m%d).tar.gz -C /f .`
+
 ---
 
 ## Réinstaller de zéro (autre VPS)

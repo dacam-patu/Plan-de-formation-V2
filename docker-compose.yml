@@ -36,6 +36,9 @@ services:
       PGUSER: plandeformation
       PGPASSWORD: ${POSTGRES_PASSWORD}
       TRUST_PROXY: "1"                        # derrière Traefik, qui fait le HTTPS
+      FICHIERS_DIR: /data/fichiers            # pièces jointes des scénarios (hors base)
+    volumes:
+      - fichiers:/data/fichiers               # survivent aux mises à jour
     networks: [interne, dokploy-network]
 
 networks:
@@ -45,3 +48,4 @@ networks:
 
 volumes:
   pgdata:
+  fichiers:

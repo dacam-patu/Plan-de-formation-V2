@@ -445,6 +445,16 @@ body.mode-prog .subbar .switch,body.mode-prog .subbar .tool-group{display:none}
 .pg-scn-x:hover{background:#fee2e2;color:var(--danger)}
 .pg-scn-body{display:grid;gap:10px;padding:10px 12px}
 .pg-scn .pg-rub textarea{resize:none;overflow:hidden;min-height:40px;line-height:1.4;font-size:12px;width:100%}
+.pg-fich-l{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:4px}
+.pg-fich-l li{display:flex;align-items:center;gap:8px;font-size:12px;background:#fff;border:1px solid var(--line);border-radius:7px;padding:4px 6px 4px 10px}
+.pg-fich-l li a{color:var(--brand-d);font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.pg-fich-l li a:hover{text-decoration:underline}
+.pg-fich-t{font-size:11px;color:var(--muted);white-space:nowrap}
+.pg-fich-x{width:20px;height:20px;padding:0;justify-content:center;border:none;background:transparent;color:var(--muted);font-size:11px}
+.pg-fich-x:hover{color:var(--danger)}
+.pg-fich-add{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pg-fich-tot{font-size:11px;color:var(--muted)}
+.pg-fich-tot.plein{color:var(--danger);font-weight:700}
 .pg-secs{display:flex;flex-wrap:wrap;gap:6px}
 .pg-sec{display:inline-flex;align-items:center;gap:5px;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer;background:#fff}
 .pg-sec input{margin:0}

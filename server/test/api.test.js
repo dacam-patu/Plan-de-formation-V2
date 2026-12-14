@@ -4,6 +4,7 @@
    puisque ce sont eux qui remplacent les règles RLS de Supabase. */
 'use strict';
 const fs = require('fs');
+const os = require('os');
 const http = require('http');
 const path = require('path');
 const { PGlite } = require('@electric-sql/pglite');
@@ -17,18 +18,32 @@ function check(name, cond, extra) {
 
 /* Un « navigateur » : garde son cookie de session d'un appel à l'autre. */
 function client(base) {
-  let cookie = '';
-  return async function call(method, url, body, headers) {
+  async function call(method, url, body, headers) {
     const r = await fetch(base + url, {
       method,
       headers: Object.assign({}, body !== undefined ? { 'Content-Type': 'application/json' } : {},
-        cookie ? { Cookie: cookie } : {}, headers || {}),
+        call.cookie ? { Cookie: call.cookie } : {}, headers || {}),
       body: body !== undefined ? JSON.stringify(body) : undefined
     });
     const set = r.headers.get('set-cookie');
-    if (set) cookie = set.split(';')[0];
+    if (set) call.cookie = set.split(';')[0];
     let data = null; try { data = await r.json(); } catch (e) { }
     return { status: r.status, data };
+  }
+  call.cookie = '';
+  return call;
+}
+/* Variante « octets bruts » (téléversement / téléchargement de fichiers), avec le
+   cookie de session d'un client donné. */
+function rawClient(base, call) {
+  return async function raw(method, url, buf, headers) {
+    const r = await fetch(base + url, {
+      method,
+      headers: Object.assign({}, call.cookie ? { Cookie: call.cookie } : {}, headers || {}),
+      body: buf
+    });
+    const octets = Buffer.from(await r.arrayBuffer());
+    return { status: r.status, octets, type: r.headers.get('content-type'), disposition: r.headers.get('content-disposition') };
   };
 }
 
@@ -38,14 +53,17 @@ function client(base) {
   const mails = [];                                    // fausse messagerie : on garde les e-mails « envoyés »
   let mailDown = false;
   const sendMail = async (cfg, m) => { if (mailDown) { const e = new Error('boom'); e.friendly = 'la boîte a refusé le mot de passe.'; throw e; } mails.push(Object.assign({ cfg }, m)); };
-  const app = createApp({ query: (sql, params) => db.query(sql, params), staticDir: path.join(__dirname, '..', '..'), sendMail });
+  const filesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-fichiers-'));
+  const app = createApp({ query: (sql, params) => db.query(sql, params), staticDir: path.join(__dirname, '..', '..'), filesDir, sendMail });
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port;
   const alice = client(base), bob = client(base), carol = client(base), anon = client(base);
+  const rawCli = c => rawClient(base, c);     // même session, en octets bruts
   const P1 = '11111111-1111-4111-8111-111111111111';
   const P2 = '22222222-2222-4222-8222-222222222222';
   const plan = (name, extra) => Object.assign({ name, data: { name, years: [] } }, extra);
+  const UUIDre = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   let r;
 
   console.log('\n[1] Comptes et sessions');
@@ -286,6 +304,57 @@ function client(base) {
     cur = await lirePP(alice);
     check('une progression mal formee est ignoree, l ancienne reste', rp.status === 200 && cur.data.progression.items['a-bob'].niveaux.C1 === 3, cur.data.progression);
     await alice('DELETE', '/api/plans/' + PP);
+  }
+
+  console.log('\n[4 quater] Pieces jointes des scenarios (fichiers hors base)');
+  {
+    const PF = '88888888-8888-4888-8888-888888888888';
+    const urlF = id => '/api/plans/' + PF + '/fichiers' + (id ? '/' + id : '');
+    await alice('POST', '/api/plans', { id: PF, name: 'Plan avec fichiers', data: contenu() });
+    await alice('PUT', '/api/plans/' + PF + '/editors/' + B, { role: 'editeur' });
+    await alice('PUT', '/api/plans/' + PF + '/editors/' + C, { role: 'lecteur' });
+
+    const corps = Buffer.from('PDF factice — schéma de la barrière', 'utf8');
+    let f = await rawCli(bob)('POST', urlF() + '?nom=' + encodeURIComponent('schéma barrière.pdf') + '&type=application/pdf', corps);
+    let meta = null; try { meta = JSON.parse(f.octets.toString('utf8')); } catch (e) {}
+    check('editeur : televersement accepte, metadonnees renvoyees',
+      f.status === 200 && meta && UUIDre.test(meta.id) && meta.nom === 'schéma barrière.pdf' && meta.taille === corps.length, { status: f.status, meta });
+    const fid = meta && meta.id;
+
+    f = await rawCli(bob)('GET', urlF(fid));
+    check('equipe : telechargement, octets identiques', f.status === 200 && Buffer.compare(f.octets, corps) === 0, { status: f.status, n: f.octets.length });
+    check('... type et nom de fichier transmis', /application\/pdf/.test(f.type || '') && /filename\*=UTF-8''/.test(f.disposition || ''), { type: f.type, disposition: f.disposition });
+
+    f = await rawCli(carol)('GET', urlF(fid));
+    check('lectrice de l equipe : elle telecharge aussi', f.status === 200 && Buffer.compare(f.octets, corps) === 0, f.status);
+
+    f = await rawCli(carol)('POST', urlF() + '?nom=x.txt&type=text/plain', Buffer.from('non'));
+    check('lectrice : televersement refuse (403)', f.status === 403, f.status);
+    f = await rawCli(carol)('DELETE', urlF(fid));
+    check('lectrice : suppression refusee (403)', f.status === 403, f.status);
+
+    f = await rawCli(alice)('POST', urlF() + '?nom=vide.txt&type=text/plain', Buffer.alloc(0));
+    check('fichier vide refuse (400)', f.status === 400, f.status);
+
+    f = await rawCli(anon)('GET', urlF(fid));
+    check('sans session : telechargement refuse (401)', f.status === 401, f.status);
+
+    // Plan publie, compte sans role : voit le plan mais pas les pieces jointes.
+    await alice('DELETE', '/api/plans/' + PF + '/editors/' + C);           // Carol n'est plus de l'equipe
+    await alice('PUT', '/api/plans/' + PF + '/published', { published: true });
+    f = await rawCli(carol)('GET', urlF(fid));
+    check('plan publie, compte hors equipe : piece jointe refusee (403)', f.status === 403, f.status);
+
+    f = await rawCli(bob)('DELETE', urlF(fid));
+    check('editeur : suppression du fichier', f.status === 200, f.status);
+    f = await rawCli(bob)('GET', urlF(fid));
+    check('... le fichier n est plus telechargeable (404)', f.status === 404, f.status);
+
+    // Reuploader puis supprimer le plan : le dossier des fichiers disparait.
+    f = await rawCli(bob)('POST', urlF() + '?nom=a.txt&type=text/plain', Buffer.from('a'));
+    check('dossier du plan cree sur le disque', fs.existsSync(path.join(filesDir, PF)), path.join(filesDir, PF));
+    await alice('DELETE', '/api/plans/' + PF);
+    check('suppression du plan : ses pieces jointes effacees du disque', !fs.existsSync(path.join(filesDir, PF)), path.join(filesDir, PF));
   }
 
   console.log('\n[5] Administration');

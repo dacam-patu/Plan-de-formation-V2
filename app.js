@@ -2664,7 +2664,8 @@ function zipStore(files){
   const u16=n=>[n&255,(n>>8)&255];
   const u32=n=>[n&255,(n>>8)&255,(n>>16)&255,(n>>24)&255];
   for(const name in files){
-    const data=enc.encode(files[name]);
+    const v=files[name];
+    const data=v instanceof Uint8Array?v:(v instanceof ArrayBuffer?new Uint8Array(v):enc.encode(v));
     const crc=crc32(data);
     const nameB=enc.encode(name);
     const local=[].concat(u32(0x04034b50),u16(20),u16(0),u16(0),u16(0),u16(0),

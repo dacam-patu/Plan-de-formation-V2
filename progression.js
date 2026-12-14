@@ -497,6 +497,8 @@ function progHtmlScnEditor(it){
       <div class="pg-scn-head">
         <input class="pg-scn-ti" data-scn="${i}" data-f="titre" value="${esc(sc.titre || "")}" placeholder="Titre du scénario">
         <span class="pg-scn-src" title="${importe ? "Importé depuis un fichier .scpro" : "Créé dans l'application"}">${importe ? "⬇ importé" : "✎ créé"}</span>
+        <button type="button" class="pg-scn-gen" data-pg-act="sujetWord" data-i="${i}" title="Générer le sujet de TP en Word (.docx)">⬇ Word</button>
+        <button type="button" class="pg-scn-gen" data-pg-act="sujetPrint" data-i="${i}" title="Aperçu imprimable → Enregistrer en PDF">🖨 PDF</button>
         <button type="button" class="pg-scn-x" data-pg-act="retirerTP" data-i="${i}" title="Supprimer ce scénario">🗑</button>
       </div>
       <div class="pg-scn-body">
@@ -517,6 +519,195 @@ function progHtmlScnEditor(it){
   return `<div class="pg-tps"><div class="pg-scn-bar"><h4>Scénarios <span>${scns.length}</span></h4>
       <div class="pg-scn-actions"><button type="button" data-pg-act="creerScenario">＋ Créer un scénario</button><button type="button" data-pg-act="importTP">⬇ Importer (.scpro)</button></div></div>
     ${body || `<p class="hint">Aucun scénario. Créez-en un, ou importez un fichier .scpro de CPRO.</p>`}</div>`;
+}
+
+/* =========================================================================
+   Génération d'un sujet de TP à partir d'un scénario — trame U32 Maintenance.
+   Même modèle de contenu (une liste de blocs) pour le Word (.docx) et pour
+   l'aperçu d'impression (→ « Enregistrer en PDF »).
+   ========================================================================= */
+
+/* Critères d'évaluation par défaut, si le scénario n'en précise pas. */
+const PROG_CRIT_DEFAUT = {
+  C8: ["Les informations relatives au dysfonctionnement sont analysées",
+       "Le fonctionnement de l'installation est analysé",
+       "Le diagnostic est posé, pertinent et complet",
+       "Les règles de santé et de sécurité au travail sont respectées"],
+  C9: ["Le constituant de remplacement est conforme",
+       "Le remplacement est réalisé dans les règles de l'art",
+       "L'installation est remise en service et vérifiée",
+       "Les règles de santé et de sécurité au travail sont respectées"]
+};
+
+/* Construit le sujet (titre, nom de fichier, liste de blocs) pour un scénario. */
+function progSujetBlocs(sc){
+  const titre = (sc.titre || "").trim() || "TP de maintenance";
+  const an = (plan.years[activeYear] && plan.years[activeYear].label) || "";
+  const secs = (sc.secteurs || []).map(L => PROG_SECTEURS[L] ? PROG_SECTEURS[L][1] : L);
+  const missions = progLignes(sc.pb);
+  const materiel = progLignes(sc.mat);
+  const espaces = progLignes(sc.ress);
+  const liens = progLignes(sc.liens);
+  const ordre = refOf(plan).comps.map(c => c.code);
+  const comps = (sc.comps || []).slice().sort((a, b) => ordre.indexOf(a) - ordre.indexOf(b));
+  const compObj = comps.map(c => ({
+    code: c, label: compLabel(c),
+    criteres: ((sc.criteres || {})[c] || []).filter(Boolean).length ? sc.criteres[c].filter(Boolean)
+      : (PROG_CRIT_DEFAUT[c] || ["Critère à préciser"])
+  }));
+  const aC9 = comps.includes("C9");
+  const b = [];
+  b.push({ t: "cover", titre, sous: "Épreuve E32 – Maintenance · Unité U32",
+    meta: ["Lycée professionnel Patu de Rosemont", "Baccalauréat professionnel MELEC", an,
+           "Nom : ……………………………………    Classe : …………    Date : ……………"] });
+  b.push({ t: "pb" });
+  b.push({ t: "h2", x: "1. Mise en situation professionnelle" });
+  if(secs.length) b.push({ t: "champ", label: "Secteur(s) d'activité", lignes: [secs.join(" · ")] });
+  b.push({ t: "p", x: sc.mise ? progLignes(sc.mise).join(" ") : "Contexte à compléter : système, lieu, nature de la panne signalée." });
+  b.push({ t: "h2", x: "2. Travail demandé" });
+  b.push({ t: "p", x: "Vous intervenez sur l'installation pour localiser le défaut et la remettre en service, dans le respect des règles de sécurité. Renseignez chaque phase ci-dessous." });
+  if(missions.length){ b.push({ t: "p", x: "Missions à réaliser :", b: true }); b.push({ t: "ul", items: missions }); }
+
+  b.push({ t: "h2", x: "Phase A — Prise en compte de la demande et sécurité" });
+  b.push({ t: "q", x: "Relever la demande d'intervention et les symptômes observés." });
+  b.push({ t: "q", x: "Identifier les risques, choisir les EPI et consigner l'installation (procédure)." });
+  b.push({ t: "h2", x: "Phase B — Analyse du fonctionnement" });
+  b.push({ t: "q", x: "Décrire le fonctionnement attendu du système (partie commande / partie opérative)." });
+  b.push({ t: "q", x: "Repérer, sur le dossier technique, les entrées/sorties et les constituants concernés." });
+  b.push({ t: "h2", x: "Phase C — Diagnostic du dysfonctionnement" + (comps.length ? " (" + comps.join(", ") + ")" : "") });
+  b.push({ t: "q", x: "Émettre des hypothèses de panne à partir des symptômes." });
+  b.push({ t: "q", x: "Réaliser les mesures utiles (points de mesure, valeurs attendues, valeurs relevées)." });
+  b.push({ t: "q", x: "Localiser l'élément défaillant et poser le diagnostic." });
+  if(aC9){
+    b.push({ t: "h2", x: "Phase D — Remise en état / remplacement" });
+    b.push({ t: "q", x: "Choisir le constituant de remplacement (référence) et justifier." });
+    b.push({ t: "q", x: "Remplacer le constituant en sécurité, puis remettre en service." });
+    b.push({ t: "q", x: "Vérifier le bon fonctionnement de l'installation après intervention." });
+  }
+  b.push({ t: "h2", x: "Phase " + (aC9 ? "E" : "D") + " — Compte rendu d'intervention" });
+  b.push({ t: "q", x: "Rédiger la fiche d'intervention : symptôme → mesures → diagnostic → action → contrôle." });
+
+  if(materiel.length || espaces.length || liens.length){
+    b.push({ t: "pb" });
+    b.push({ t: "h2", x: "Ressources" });
+    if(materiel.length) b.push({ t: "champ", label: "Matériels et/ou logiciels", lignes: materiel });
+    if(espaces.length) b.push({ t: "champ", label: "Espace(s) de formation", lignes: espaces });
+    if(liens.length) b.push({ t: "champ", label: "Liens associés", lignes: liens });
+  }
+  b.push({ t: "pb" });
+  b.push({ t: "h2", x: "Grille d'évaluation" });
+  b.push({ t: "p", x: "TI : très insuffisant · I : insuffisant · S : satisfaisant · TS : très satisfaisant." });
+  b.push({ t: "grille", comps: compObj.length ? compObj : [{ code: "C8", label: compLabel("C8"), criteres: PROG_CRIT_DEFAUT.C8 }] });
+
+  return { titre, nom: (typeof safe === "function" ? safe(titre) : titre.replace(/[^\w-]+/g, "_")) + "_U32", blocs: b };
+}
+
+/* ---- Aperçu d'impression (→ Enregistrer en PDF) ---- */
+function progBlocsHtml(blocs, logoUrl){
+  const li = s => `<div class="li">${esc(s)}</div>`;
+  return blocs.map(bl => {
+    switch(bl.t){
+      case "cover": return `<section class="cover">${logoUrl ? `<img class="logo" src="${esc(logoUrl)}" alt="">` : ""}<h1>${esc(bl.titre)}</h1><p class="sous">${esc(bl.sous)}</p><div class="meta">${bl.meta.map(m => `<div>${esc(m)}</div>`).join("")}</div></section>`;
+      case "h2": return `<h2>${esc(bl.x)}</h2>`;
+      case "p": return `<p${bl.b ? ' class="b"' : ""}>${esc(bl.x)}</p>`;
+      case "ul": return `<ul>${bl.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`;
+      case "champ": return `<div class="champ"><div class="lab">${esc(bl.label)}</div>${bl.lignes.map(li).join("")}</div>`;
+      case "q": return `<p class="q">▢ ${esc(bl.x)}</p><div class="rep"></div>`;
+      case "pb": return `<div class="pb"></div>`;
+      case "grille": return bl.comps.map(c => `<h3>${esc(c.label)}</h3><table class="grille"><thead><tr><th>Indicateurs d'évaluation</th><th>TI</th><th>I</th><th>S</th><th>TS</th></tr></thead><tbody>${c.criteres.map(cr => `<tr><td>${esc(cr)}</td><td></td><td></td><td></td><td></td></tr>`).join("")}</tbody></table>`).join("");
+      default: return "";
+    }
+  }).join("");
+}
+function progSujetImprimer(sc){
+  const suj = progSujetBlocs(sc);
+  const logoUrl = location.origin + "/logo.png";
+  const css = `@page{size:A4 portrait;margin:16mm}
+    *{box-sizing:border-box}body{font:12pt/1.45 "Segoe UI",Arial,sans-serif;color:#1e293b;margin:0}
+    .cover{height:245mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+    .cover .logo{max-width:70mm;max-height:45mm;margin-bottom:14mm}
+    .cover h1{font-size:26pt;color:#1f3864;margin:0 0 6mm;max-width:150mm}
+    .cover .sous{font-size:14pt;color:#334155;margin:0 0 16mm}
+    .cover .meta{font-size:12pt;color:#475569;line-height:2}
+    h2{font-size:14pt;color:#1f3864;border-bottom:2px solid #c7d2fe;padding-bottom:2px;margin:9mm 0 3mm;break-after:avoid}
+    h3{font-size:12pt;color:#1f3864;margin:6mm 0 2mm;break-after:avoid}
+    p{margin:0 0 2.5mm}p.b{font-weight:700}
+    ul{margin:0 0 3mm 6mm}li{margin:0 0 1mm}
+    .champ{margin:0 0 3mm}.champ .lab{font-weight:700;color:#1f3864;font-size:11pt}.champ .li{margin-left:4mm}
+    p.q{font-weight:600;margin:4mm 0 0;break-after:avoid}
+    .rep{height:20mm;border:1px solid #cbd5e1;border-radius:3px;margin:2mm 0 0}
+    table.grille{width:100%;border-collapse:collapse;margin:0 0 4mm;break-inside:avoid}
+    .grille th,.grille td{border:1px solid #94a3b8;padding:3px 6px;font-size:10.5pt}
+    .grille th{background:#1f3864;color:#fff;font-weight:600}
+    .grille th:not(:first-child),.grille td:not(:first-child){width:12mm;text-align:center}
+    .pb{break-after:page}`;
+  const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${esc(suj.titre)}</title><style>${css}</style></head><body>${progBlocsHtml(suj.blocs, logoUrl)}</body></html>`;
+  const w = window.open("", "_blank");
+  if(!w){ alert("Autorisez les fenêtres pop-up pour générer le PDF."); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+  const go = () => { try { w.focus(); w.print(); } catch(e){} };
+  if(w.document.readyState === "complete") setTimeout(go, 300); else w.onload = () => setTimeout(go, 300);
+}
+
+/* ---- Word (.docx) ---- */
+function progPngDims(b){
+  try { const w = (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0, h = (b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]) >>> 0;
+    if(w && h && w < 1e5 && h < 1e5) return { w, h }; } catch(e){}
+  return { w: 300, h: 120 };
+}
+function progBlocsDocx(blocs, logo){
+  const run = (s, o) => { o = o || {}; return `<w:r><w:rPr>${o.b ? "<w:b/>" : ""}${o.i ? "<w:i/>" : ""}${o.sz ? `<w:sz w:val="${o.sz}"/><w:szCs w:val="${o.sz}"/>` : ""}${o.color ? `<w:color w:val="${o.color}"/>` : ""}</w:rPr><w:t xml:space="preserve">${esc(s || "")}</w:t></w:r>`; };
+  const para = (inner, o) => { o = o || {}; return `<w:p><w:pPr>${o.align ? `<w:jc w:val="${o.align}"/>` : ""}${(o.spB || o.spA) ? `<w:spacing${o.spB ? ` w:before="${o.spB}"` : ""}${o.spA != null ? ` w:after="${o.spA}"` : ""}/>` : ""}</w:pPr>${inner}</w:p>`; };
+  const pb = `<w:p><w:r><w:br w:type="page"/></w:r></w:p>`;
+  const cx = 1080000, dims = logo ? progPngDims(logo) : { w: 3, h: 1 }, cy = Math.round(cx * dims.h / dims.w);
+  const img = () => `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="240"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="1" name="logo"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="1" name="logo"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+  const bord = `<w:tblBorders><w:top w:val="single" w:sz="4" w:color="94A3B8"/><w:left w:val="single" w:sz="4" w:color="94A3B8"/><w:bottom w:val="single" w:sz="4" w:color="94A3B8"/><w:right w:val="single" w:sz="4" w:color="94A3B8"/><w:insideH w:val="single" w:sz="4" w:color="94A3B8"/><w:insideV w:val="single" w:sz="4" w:color="94A3B8"/></w:tblBorders>`;
+  const W0 = 6800, WN = 700, totalW = W0 + WN * 4;
+  const cell = (txt, w, o) => { o = o || {}; return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.sh ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.sh}"/>` : ""}<w:vAlign w:val="center"/></w:tcPr>${para(run(txt, { b: o.b, sz: o.sz || 18, color: o.color }), { align: o.align, spA: 0 })}</w:tc>`; };
+  const grille = comps => comps.map(c => {
+    const head = `<w:tr><w:trPr><w:tblHeader/></w:trPr>${cell("Indicateurs d'évaluation", W0, { b: true, sh: "1F3864", color: "FFFFFF" })}${["TI", "I", "S", "TS"].map(h => cell(h, WN, { b: true, sh: "1F3864", color: "FFFFFF", align: "center" })).join("")}</w:tr>`;
+    const rows = c.criteres.map(cr => `<w:tr>${cell(cr, W0)}${[0, 0, 0, 0].map(() => cell("", WN)).join("")}</w:tr>`).join("");
+    return para(run(c.label, { b: true, sz: 24, color: "1F3864" }), { spB: 160, spA: 60 })
+      + `<w:tbl><w:tblPr><w:tblW w:w="${totalW}" w:type="dxa"/>${bord}</w:tblPr><w:tblGrid><w:gridCol w:w="${W0}"/><w:gridCol w:w="${WN}"/><w:gridCol w:w="${WN}"/><w:gridCol w:w="${WN}"/><w:gridCol w:w="${WN}"/></w:tblGrid>${head}${rows}</w:tbl>`;
+  }).join("");
+  const body = blocs.map(bl => {
+    switch(bl.t){
+      case "cover": return (logo ? img() : "") + para(run(bl.titre, { b: true, sz: 48, color: "1F3864" }), { align: "center", spA: 120 })
+        + para(run(bl.sous, { sz: 28, color: "334155" }), { align: "center", spA: 360 })
+        + bl.meta.map(m => para(run(m, { sz: 24 }), { align: "center", spA: 120 })).join("");
+      case "pb": return pb;
+      case "h2": return para(run(bl.x, { b: true, sz: 28, color: "1F3864" }), { spB: 240, spA: 80 });
+      case "p": return para(run(bl.x, { b: bl.b, sz: 22 }), { spA: 80 });
+      case "ul": return bl.items.map(i => para(run("•  " + i, { sz: 22 }), { spA: 40 })).join("");
+      case "champ": return para(run(bl.label, { b: true, sz: 22, color: "1F3864" }), { spB: 120, spA: 0 })
+        + bl.lignes.map(l => para(run("–  " + l, { sz: 22 }), { spA: 0 })).join("");
+      case "q": return para(run("▢  " + bl.x, { b: true, sz: 22 }), { spB: 160, spA: 480 });
+      case "grille": return grille(bl.comps);
+      default: return "";
+    }
+  }).join("");
+  const sect = `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${body}${sect}</w:body></w:document>`;
+}
+async function progSujetWord(sc){
+  const suj = progSujetBlocs(sc);
+  let logo = null;
+  try { const r = await fetch("logo.png"); if(r.ok) logo = new Uint8Array(await r.arrayBuffer()); } catch(e){}
+  const ctypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`;
+  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
+  const drels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${logo ? `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>` : ""}</Relationships>`;
+  const files = {
+    "[Content_Types].xml": ctypes,
+    "_rels/.rels": rels,
+    "word/_rels/document.xml.rels": drels,
+    "word/document.xml": progBlocsDocx(suj.blocs, logo)
+  };
+  if(logo) files["word/media/logo.png"] = logo;
+  download(suj.nom + ".docx", zipStore(files), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
 }
 
 /* Branchements (une fois, depuis wire()). Tout passe par délégation sur #progView. */
@@ -541,6 +732,9 @@ function progWire(){
       if(quoi === "imprimer") progImprimer();
       else if(quoi === "importTP" && id) progChoisirFichiers(id);
       else if(quoi === "creerScenario" && id){ progScnNouveau(id); renderProgression(); }
+      else if((quoi === "sujetWord" || quoi === "sujetPrint") && id){
+        const it = progItem(plan, id), sc = it && it.tps && it.tps[+act.dataset.i];
+        if(sc){ if(quoi === "sujetWord") progSujetWord(sc); else progSujetImprimer(sc); } }
       else if(quoi === "retirerTP" && id){ const i = +act.dataset.i; progEcrire(id, it => { if(it.tps){ it.tps.splice(i, 1); if(!it.tps.length) delete it.tps; } }); renderProgression(); }
       else if(quoi === "deplier"){ if(progOuvertes.size) progOuvertes.clear(); else progSequences(plan, activeYear).forEach(a => progOuvertes.add(a.id)); renderProgression(); }
       else if(quoi === "reprendre" && id){

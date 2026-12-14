@@ -236,6 +236,8 @@ function progHtmlBarre(){
     <div class="spacer"></div>${choix}
     ${b.total ? `<button data-pg-act="deplier">${progOuvertes.size ? "Tout replier" : "Tout déplier"}</button>` : ""}
     <button data-pg-act="imprimer" title="Imprimer ou enregistrer en PDF">🖨 Imprimer</button>
+    <button data-pg-act="pdf" title="Générer un PDF du tableau (A3 paysage)">📄 PDF</button>
+    <button data-pg-act="word" title="Générer un document Word du tableau (paysage)">📝 Word</button>
     ${progModifiable() ? "" : `<span class="pg-lecture">🔒 Lecture seule</span>`}
   </div>`;
 }
@@ -385,6 +387,117 @@ function progImprimer(){
   const fin = () => { document.body.classList.remove("print-prog"); progImpr = false; progOuvertes.clear(); avant.forEach(id => progOuvertes.add(id)); renderProgression(); window.removeEventListener("afterprint", fin); };
   window.addEventListener("afterprint", fin);
   window.print();
+}
+
+/* ---- Export du tableau de progression (PDF paysage + Word paysage) ---- */
+const PROG_NIV_COUL = { 1: ["dbeafe", "1e3a8a"], 2: ["93c5fd", "172554"], 3: ["2563eb", "ffffff"], 4: ["1e3a8a", "ffffff"] };
+const PROG_ETAT_COUL = { vide: ["f1f5f9", "64748b"], encours: ["fef3c7", "92400e"], complete: ["dcfce7", "166534"] };
+/* Lignes ordonnées du tableau (périodes, jalons, séquences) pour PDF et Word. */
+function progExportRows(){
+  const y = plan.years[activeYear];
+  return progFil(plan, activeYear).map(e => {
+    if(e.type === "periode") return { kind: "per", titre: progTitre(e.a), couleur: e.couleur || "#e2e8f0" };
+    if(e.type === "jalon"){ const s = progSemaines(y, e.a); return { kind: "jal", sem: s.sem, dates: s.dates, titre: progTitre(e.a) }; }
+    const a = e.a, it = progItem(plan, a.id), s = progSemaines(y, a), st = progStatut(it);
+    return { kind: "seq", sem: s.sem, dates: s.dates, titre: progTitre(a),
+      codes: progCompsDe(plan, activeYear, a),
+      profs: (a.teachers || []).map(id => teacherById(id)).filter(Boolean),
+      nb: (it.tps || []).length,
+      niv: Object.values(it.niveaux || {}).reduce((m, v) => Math.max(m, v || 0), 0),
+      etat: PROG_ETATS[st], st, couleur: a.color || "#94a3b8" };
+  });
+}
+function progExportTitre(){ return "Progression — " + plan.name + " — " + plan.years[activeYear].label; }
+
+/* PDF : fenêtre autonome, vrai tableau HTML, @page A3 paysage, couleurs forcées. */
+function progPdf(){
+  const rows = progExportRows(), titre = progExportTitre();
+  const css = `@page{size:A3 landscape;margin:10mm}
+    *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    body{font:11pt/1.3 "Segoe UI",Arial,sans-serif;color:#1e293b;margin:0}
+    h1{font-size:15pt;color:#4338ca;margin:0 0 5mm}
+    table{width:100%;border-collapse:collapse;table-layout:fixed}
+    col.c-sem{width:28mm}col.c-comp{width:72mm}col.c-prof{width:22mm}col.c-nb{width:24mm}col.c-niv{width:22mm}col.c-etat{width:26mm}
+    th,td{border:1px solid #bbb;padding:3px 6px;font-size:9.5pt;vertical-align:top;text-align:left;overflow-wrap:anywhere}
+    thead th{background:#1f3864;color:#fff;font-size:8.5pt;text-transform:uppercase;letter-spacing:.03em;overflow-wrap:normal;word-break:keep-all}
+    thead{display:table-header-group}
+    tr{break-inside:avoid}
+    td.sem small{display:block;color:#64748b}
+    .seqname{font-weight:600}
+    td.ctr{text-align:center}
+    tr.per td{font-weight:700;letter-spacing:.03em;text-transform:uppercase}
+    tr.jal td{background:#eef0f4;color:#475569;font-weight:600}
+    .chip{display:inline-block;background:#eef2ff;color:#3730a3;font-weight:700;font-size:8pt;padding:0 4px;border-radius:4px;margin:0 2px 2px 0;white-space:nowrap}
+    .pill{display:inline-block;min-width:16px;text-align:center;padding:1px 7px;border-radius:99px;font-weight:800}
+    .badge{display:inline-block;padding:1px 8px;border-radius:99px;font-weight:700;font-size:8.5pt}`;
+  const colgroup = `<colgroup><col class="c-sem"><col><col class="c-comp"><col class="c-prof"><col class="c-nb"><col class="c-niv"><col class="c-etat"></colgroup>`;
+  const body = rows.map(r => {
+    if(r.kind === "per") return `<tr class="per"><td colspan="7" style="background:${esc(r.couleur)};color:${textOn(r.couleur)}">${esc(r.titre)}</td></tr>`;
+    if(r.kind === "jal") return `<tr class="jal"><td class="sem">${esc(r.sem)}<small>${esc(r.dates)}</small></td><td colspan="6">${esc(r.titre)}</td></tr>`;
+    const codes = r.codes.length ? r.codes.map(c => `<span class="chip" title="${esc(compLabel(c))}">${esc(c)}</span>`).join("") : "—";
+    const profs = r.profs.length ? r.profs.map(p => `<span title="${esc(p.name)}">${esc(teacherInitials(p.name))}</span>`).join(" ") : "—";
+    const nc = PROG_NIV_COUL[r.niv];
+    const niv = r.niv ? `<span class="pill" style="background:#${nc[0]};color:#${nc[1]}">${r.niv}</span>` : "—";
+    const ec = PROG_ETAT_COUL[r.st] || PROG_ETAT_COUL.vide;
+    return `<tr><td class="sem" style="border-left:4px solid ${esc(r.couleur)}">${esc(r.sem)}<small>${esc(r.dates)}</small></td>`
+      + `<td class="seqname">${esc(r.titre)}</td><td>${codes}</td>`
+      + `<td class="ctr">${profs}</td><td class="ctr">${r.nb || "—"}</td><td class="ctr">${niv}</td>`
+      + `<td><span class="badge" style="background:#${ec[0]};color:#${ec[1]}">${esc(r.etat)}</span></td></tr>`;
+  }).join("");
+  const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${esc(titre)}</title><style>${css}</style></head><body><h1>${esc(titre)}</h1>`
+    + `<table>${colgroup}<thead><tr><th>Semaines</th><th>Séquence</th><th>Compétences</th><th>Profs</th><th>Scénarios</th><th>Niveau visé</th><th>État</th></tr></thead><tbody>${body}</tbody></table></body></html>`;
+  const w = window.open("", "_blank");
+  if(!w){ alert("Autorisez les fenêtres pop-up pour générer le PDF."); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+  const go = () => { try { w.focus(); w.print(); } catch(e){} };
+  if(w.document.readyState === "complete") setTimeout(go, 300); else w.onload = () => setTimeout(go, 300);
+}
+
+/* Word (.docx) : tableau de progression, page A3 paysage. */
+function progWord(){
+  const rows = progExportRows(), titre = progExportTitre();
+  const hex = c => { const m = /^#?([0-9a-fA-F]{6})$/.exec(String(c || "").trim()); return m ? m[1].toUpperCase() : "FFFFFF"; };
+  const run = (t, o) => { o = o || {}; return `<w:r><w:rPr>${o.b ? "<w:b/>" : ""}${o.sz ? `<w:sz w:val="${o.sz}"/><w:szCs w:val="${o.sz}"/>` : ""}${o.color ? `<w:color w:val="${o.color}"/>` : ""}</w:rPr><w:t xml:space="preserve">${esc(t || "")}</w:t></w:r>`; };
+  const par = (inner, o) => { o = o || {}; return `<w:p><w:pPr>${o.align ? `<w:jc w:val="${o.align}"/>` : ""}<w:spacing w:before="10" w:after="10" w:line="240" w:lineRule="auto"/></w:pPr>${inner}</w:p>`; };
+  const COLS = [1800, 5600, 6600, 1800, 1500, 1700, 2100];
+  const cell = (inner, o) => { o = o || {};
+    const w = o.w != null ? o.w : COLS[o.i || 0];
+    const borders = o.leftColor ? `<w:tcBorders><w:left w:val="single" w:sz="28" w:color="${o.leftColor}"/></w:tcBorders>` : "";
+    return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.span ? `<w:gridSpan w:val="${o.span}"/>` : ""}${o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : ""}${borders}<w:vAlign w:val="center"/></w:tcPr>${inner}</w:tc>`; };
+  const head = `<w:tr><w:trPr><w:tblHeader/></w:trPr>` + ["Semaines", "Séquence", "Compétences", "Profs", "Scénarios", "Niveau visé", "État"]
+    .map((h, i) => cell(par(run(h, { b: true, sz: 17, color: "FFFFFF" }), { align: i >= 3 ? "center" : "left" }), { i, fill: "1F3864" })).join("") + `</w:tr>`;
+  const trs = rows.map(r => {
+    if(r.kind === "per") return `<w:tr>${cell(par(run(r.titre, { b: true, sz: 19, color: textOn(r.couleur) === "#fff" ? "FFFFFF" : "1E293B" })), { span: 7, w: COLS.reduce((a, b) => a + b, 0), fill: hex(r.couleur) })}</w:tr>`;
+    if(r.kind === "jal") return `<w:tr>${cell(par(run(r.sem + "  " + r.dates, { sz: 16, color: "475569" })), { i: 0, fill: "EEF0F4" })}${cell(par(run(r.titre, { b: true, sz: 18, color: "475569" })), { span: 6, w: COLS.slice(1).reduce((a, b) => a + b, 0), fill: "EEF0F4" })}</w:tr>`;
+    const semP = `<w:p><w:pPr><w:spacing w:before="10" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>${run(r.sem, { b: true, sz: 18 })}</w:p>`
+      + `<w:p><w:pPr><w:spacing w:before="0" w:after="10" w:line="240" w:lineRule="auto"/></w:pPr>${run(r.dates, { sz: 15, color: "64748B" })}</w:p>`;
+    const codes = r.codes.length ? r.codes.join(" · ") : "—";
+    const profs = r.profs.length ? r.profs.map(p => teacherInitials(p.name)).join("  ") : "—";
+    const nc = PROG_NIV_COUL[r.niv], ec = PROG_ETAT_COUL[r.st] || PROG_ETAT_COUL.vide;
+    return `<w:tr>`
+      + cell(semP, { i: 0, leftColor: hex(r.couleur) })
+      + cell(par(run(r.titre, { b: true, sz: 18 })), { i: 1 })
+      + cell(par(run(codes, { sz: 16, color: "3730A3" })), { i: 2 })
+      + cell(par(run(profs, { sz: 16 }), { align: "center" }), { i: 3 })
+      + cell(par(run(r.nb ? String(r.nb) : "—", { sz: 18 }), { align: "center" }), { i: 4 })
+      + cell(par(run(r.niv ? String(r.niv) : "—", { b: true, sz: 20, color: r.niv ? nc[1].toUpperCase() : "64748B" }), { align: "center" }), { i: 5, fill: r.niv ? nc[0].toUpperCase() : undefined })
+      + cell(par(run(r.etat, { b: true, sz: 16, color: ec[1].toUpperCase() }), { align: "center" }), { i: 6, fill: ec[0].toUpperCase() })
+      + `</w:tr>`;
+  }).join("");
+  const grid = `<w:tblGrid>${COLS.map(w => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid>`;
+  const bord = `<w:tblBorders><w:top w:val="single" w:sz="4" w:color="BBBBBB"/><w:left w:val="single" w:sz="4" w:color="BBBBBB"/><w:bottom w:val="single" w:sz="4" w:color="BBBBBB"/><w:right w:val="single" w:sz="4" w:color="BBBBBB"/><w:insideH w:val="single" w:sz="4" w:color="BBBBBB"/><w:insideV w:val="single" w:sz="4" w:color="BBBBBB"/></w:tblBorders>`;
+  const tbl = `<w:tbl><w:tblPr><w:tblW w:w="${COLS.reduce((a, b) => a + b, 0)}" w:type="dxa"/>${bord}<w:tblLayout w:type="fixed"/></w:tblPr>${grid}${head}${trs}</w:tbl>`;
+  const htitre = par(run(titre, { b: true, sz: 30, color: "4338CA" }));
+  const sect = `<w:sectPr><w:pgSz w:w="23811" w:h="16838" w:orient="landscape"/><w:pgMar w:top="851" w:right="851" w:bottom="851" w:left="851" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr>`;
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${htitre}${tbl}${sect}</w:body></w:document>`;
+  const ctypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`;
+  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
+  const files = { "[Content_Types].xml": ctypes, "_rels/.rels": rels, "word/document.xml": doc };
+  const nom = (typeof safe === "function" ? safe(plan.name) : "progression") + "-progression";
+  download(nom + ".docx", zipStore(files), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
 }
 
 /* -------------------------------------------------------------------------
@@ -944,6 +1057,8 @@ function progWire(){
     if(act){
       const quoi = act.dataset.pgAct, id = idDe(act);
       if(quoi === "imprimer") progImprimer();
+      else if(quoi === "pdf") progPdf();
+      else if(quoi === "word") progWord();
       else if(quoi === "importTP" && id) progChoisirFichiers(id);
       else if(quoi === "ajouterFichiers" && id) progChoisirRessources(id, +act.dataset.i);
       else if(quoi === "retirerFichier" && id) progRetirerFichier(id, +act.dataset.i, act.dataset.fid);

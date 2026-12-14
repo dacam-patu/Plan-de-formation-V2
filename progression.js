@@ -302,20 +302,22 @@ function progHtmlCarte(a, y){
       ${progHtmlExtrait(a)}
       <div class="pg-main">${edit ? progHtmlScnEditor(it, a) : progHtmlTP(it, false)}</div></div>`;
   }
-  const sous = (it.tps && it.tps[0] && it.tps[0].titre) || "";
+  const sous = (it.tps && it.tps[0] && it.tps[0].titre) || "", nb = (it.tps || []).length;
   return `<section class="pg-carte st-${st}${ouverte ? " ouverte" : ""}" data-id="${esc(a.id)}" style="--c:${esc(a.color || "#94a3b8")}">
     <header data-pg-bascule tabindex="0" role="button" aria-expanded="${ouverte}">
       <span class="pg-chevron">${ouverte ? "▾" : "▸"}</span>
       <span class="pg-sem">${esc(s.sem)}<small>${esc(s.dates)}</small></span>
       <span class="pg-titre">${esc(progTitre(a))}${!ouverte && sous ? `<small>${esc(sous)}</small>` : ""}</span>
-      ${profs ? `<span class="pg-profs">${profs}</span>` : ""}
+      <span class="pg-profs">${profs || `<i class="pg-videcol">—</i>`}</span>
+      <span class="pg-nbscn" title="${nb} scénario${nb > 1 ? "s" : ""}">${nb ? nb : `<i class="pg-videcol">—</i>`}</span>
       <span class="pg-etat">${PROG_ETATS[st]}</span>
     </header>${corps}</section>`;
 }
 
 function progHtmlSequences(){
   const y = plan.years[activeYear];
-  return `<div class="pg-fil">${progFil(plan, activeYear).map(e => {
+  const thead = `<div class="pg-thead"><span></span><span>Semaines</span><span>Séquence</span><span>Profs</span><span>Scénarios</span><span>État</span></div>`;
+  return `<div class="pg-tableau">${thead}${progFil(plan, activeYear).map(e => {
     if(e.type === "periode") return `<div class="pg-periode" style="background:${esc(e.couleur || "#e2e8f0")};color:${textOn(e.couleur || "#e2e8f0")}">${esc(progTitre(e.a))}</div>`;
     if(e.type === "jalon"){ const s = progSemaines(y, e.a); return `<div class="pg-jalon"><span class="pg-sem">${esc(s.sem)}<small>${esc(s.dates)}</small></span><span>${esc(progTitre(e.a))}</span></div>`; }
     return progHtmlCarte(e.a, y);

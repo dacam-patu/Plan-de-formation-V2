@@ -70,6 +70,23 @@ function progVisible(id){
   return !!(DB && DB.plans[id] && m && (m.canEdit || m.shared));
 }
 function progModifiable(){ return !!plan && canEditCurrent(); }
+/* Droits fins dans la progression (reflètent droits.js côté serveur) :
+   - une séquence (champs communs, niveaux) se modifie par un prof DÉSIGNÉ dessus,
+     ou par un éditeur/responsable (niveau >= 2) ;
+   - un scénario appartient à son auteur (sc.auteur) ; sans auteur (ancien), il suit
+     le droit de la séquence. */
+function progMonEmail(){ return String((typeof me !== "undefined" && me && me.email) || "").toLowerCase(); }
+function progMesIds(){ const mail = progMonEmail();
+  return (plan && plan.teachers || []).filter(t => t && String(t.email || "").toLowerCase() === mail && t.id).map(t => t.id); }
+function progPeutSeq(a){ if(!progModifiable()) return false;
+  if(typeof curLevel === "function" && curLevel() >= 2) return true;
+  const ids = progMesIds(); return !!a && (a.teachers || []).some(id => ids.includes(id)); }
+function progScnEditable(sc, a){ if(!progModifiable()) return false;
+  const au = String((sc && sc.auteur) || "").toLowerCase();
+  return au ? au === progMonEmail() : progPeutSeq(a); }
+function progAuteurNom(sc){ const au = String((sc && sc.auteur) || "").toLowerCase(); if(!au) return "";
+  const t = (plan && plan.teachers || []).find(x => x && String(x.email || "").toLowerCase() === au);
+  return (t && t.name) || au; }
 
 /* ---------- Lecture du plan (fonctions sans effet de bord) ---------- */
 function progLigneRef(p, yi){
@@ -243,6 +260,37 @@ function progHtmlNiveaux(a, comps, it, edit){
     lignes || `<p class="hint">Le plan ne prévoit aucune compétence sur ces semaines.${edit ? " Ajoutez-en une ci-dessous." : ""}</p>`}${actions}</div>`;
 }
 
+/* Extrait du plan sur les semaines de la séquence : une petite grille en couleur
+   (lignes du plan × semaines), reprenant les cases et leurs couleurs — pour situer
+   la séquence dans le plan sans quitter la Progression. */
+function progExtraitPlan(p, yi, a){
+  const y = p.years[yi], ref = progLigneRef(p, yi);
+  const w1 = Math.max(0, a.start), w2 = Math.min(y.weeks.length - 1, a.end), weeks = [];
+  for(let w = w1; w <= w2; w++) weeks.push({ i: w, label: y.weeks[w] ? "S" + y.weeks[w].week : "" });
+  const rows = [];
+  y.rows.forEach(r => {
+    if(r === ref) return;                                   // pas la ligne de la séquence elle-même
+    const cells = weeks.map(wk => r.activities.find(x => x.start <= wk.i && wk.i <= x.end) || null);
+    if(cells.some(Boolean)) rows.push({ label: r.label, cells });
+  });
+  return { weeks, rows };
+}
+function progHtmlExtrait(a){
+  const ex = progExtraitPlan(plan, activeYear, a);
+  if(!ex.rows.length || !ex.weeks.length) return "";
+  const entete = ex.weeks.map(w => `<th>${esc(w.label)}</th>`).join("");
+  const corps = ex.rows.map(r => {
+    const tds = r.cells.map((b, idx) => {
+      if(!b) return `<td></td>`;
+      const bg = b.color || "#e2e8f0", premier = idx === 0 || r.cells[idx - 1] !== b;
+      return `<td class="pg-ex-c" style="background:${esc(bg)};color:${textOn(bg)}" title="${esc(progTitre(b))}">${premier ? esc(progTitre(b)) : ""}</td>`;
+    }).join("");
+    return `<tr><th>${esc(r.label)}</th>${tds}</tr>`;
+  }).join("");
+  return `<details class="pg-extrait" open><summary>Le plan sur ces semaines</summary>
+    <div class="pg-ex-cadre"><table class="pg-ex"><thead><tr><th></th>${entete}</tr></thead><tbody>${corps}</tbody></table></div></details>`;
+}
+
 function progHtmlCarte(a, y){
   const it = progItem(plan, a.id);
   const st = progStatut(it), s = progSemaines(y, a), ouverte = progOuvertes.has(a.id), edit = progModifiable() && !progImpr;
@@ -250,11 +298,9 @@ function progHtmlCarte(a, y){
     .map(t => `<span class="pg-prof" style="background:${esc(t.color || "#64748b")}" title="${esc(t.name)}">${esc(teacherInitials(t.name))}</span>`).join("");
   let corps = "";
   if(ouverte){
-    const ctx = progContexte(plan, activeYear, a);
     corps = `<div class="pg-corps">
-      ${ctx.length ? `<details class="pg-contexte"><summary>Ce que le plan prévoit sur ces semaines (${ctx.length} ligne${ctx.length > 1 ? "s" : ""})</summary><dl>${
-        ctx.map(c => `<dt>${esc(c.label)}</dt><dd>${c.textes.map(esc).join("<br>")}</dd>`).join("")}</dl></details>` : ""}
-      <div class="pg-main">${edit ? progHtmlScnEditor(it) : progHtmlTP(it, false)}</div></div>`;
+      ${progHtmlExtrait(a)}
+      <div class="pg-main">${edit ? progHtmlScnEditor(it, a) : progHtmlTP(it, false)}</div></div>`;
   }
   const sous = (it.tps && it.tps[0] && it.tps[0].titre) || "";
   return `<section class="pg-carte st-${st}${ouverte ? " ouverte" : ""}" data-id="${esc(a.id)}" style="--c:${esc(a.color || "#94a3b8")}">
@@ -278,7 +324,7 @@ function progHtmlSequences(){
 
 function progHtmlSynthese(){
   const y = plan.years[activeYear], seqs = progSequences(plan, activeYear), edit = progModifiable();
-  const parSeq = seqs.map(a => ({ a, comps: new Set(progCompsDe(plan, activeYear, a)), prevues: new Set(progPrevues(plan, activeYear, a)), it: progItem(plan, a.id) }));
+  const parSeq = seqs.map(a => ({ a, comps: new Set(progCompsDe(plan, activeYear, a)), prevues: new Set(progPrevues(plan, activeYear, a)), it: progItem(plan, a.id), peut: progPeutSeq(a) }));
   const comps = refOf(plan).comps.filter(c => parSeq.some(s => s.comps.has(c.code)));
   if(!comps.length) return `<div class="pg-vide"><h3>Aucune compétence repérée cette année</h3><p class="hint">Indiquez les compétences dans les cases du plan (bouton « Choisir compétences / tâches », ou leur code dans le texte), ou ajoutez-les depuis l'onglet Séquences.</p></div>`;
   const tete = seqs.map(a => { const s = progSemaines(y, a); return `<th title="${esc(progTitre(a))}"><span class="pg-sem">${esc(s.sem)}</span><span class="t">${esc(progTitre(a))}</span></th>`; }).join("");
@@ -289,7 +335,7 @@ function progHtmlSynthese(){
       const baisse = n && avant && n < avant;
       if(n > max) max = n; if(prevue && !n) manque++;
       const titre = c.code + " · " + progTitre(s.a) + (n ? " : niveau " + n + " (" + PROG_NIVEAUX[n - 1].nom + ")" : prevue ? " : prévue au plan, niveau à renseigner" : " : non prévue au plan") + (baisse ? " — plus bas que la séquence précédente (" + avant + ")" : "");
-      return `<td><button type="button" class="pg-cel${n ? " nv" + n : ""}${prevue ? " prevue" : ""}${baisse ? " baisse" : ""}" data-sy="${esc(s.a.id)}" data-c="${esc(c.code)}" title="${esc(titre)}"${edit ? "" : " disabled"}>${n || ""}${baisse ? "<i>▼</i>" : ""}</button></td>`;
+      return `<td><button type="button" class="pg-cel${n ? " nv" + n : ""}${prevue ? " prevue" : ""}${baisse ? " baisse" : ""}" data-sy="${esc(s.a.id)}" data-c="${esc(c.code)}" title="${esc(titre + (edit && !s.peut ? " — vous n'enseignez pas cette séquence" : ""))}"${edit && s.peut ? "" : " disabled"}>${n || ""}${baisse ? "<i>▼</i>" : ""}</button></td>`;
     }).join("");
     return `<tr><th class="c0" title="${esc(compLabel(c.code))}"><b>${esc(c.code)}</b><span>${esc(c.label)}</span>${c.ep && !/TNE/.test(c.ep) ? `<i>${esc(c.ep)}</i>` : ""}</th>${cases}<td class="vise">${max ? `<b class="nv${max}">${max}</b>` : "—"}${manque ? `<small title="Séquences où la compétence est prévue au plan sans niveau">${manque} à renseigner</small>` : ""}</td></tr>`;
   }).join("");
@@ -387,7 +433,7 @@ function progScproToTP(j, src){
   const lettres = Array.isArray(dc) && dc.length ? dc.map(x => String(x).toUpperCase())
     : (Array.isArray(sn) ? sn.map(n => PROG_SECTEUR_LETTRES[n]) : []);
   const secteurs = [...new Set(lettres)].filter(L => PROG_SECTEURS[L]);
-  return { src: String(src || "").slice(0, 120), titre: String(j.titre || "").trim(),
+  return { src: String(src || "").slice(0, 120), auteur: progMonEmail(), titre: String(j.titre || "").trim(),
     pb: progStripHtml(j.problematique), mise: progStripHtml(j.description),
     comps, criteres: crit, taches, secteurs, savoirs: progStripHtml(j.connaissancesassociees),
     mat: progStripHtml(j.materielsinuse), liens: progStripHtml(j.liensassocies), ress: progStripHtml(j.ressources) };
@@ -426,6 +472,29 @@ function progChoisirFichiers(id){
   inp.addEventListener("change", () => { if(inp.files && inp.files.length) progImporterFichiers(id, inp.files); });
   inp.click();
 }
+/* ---------- Illustration d'un scénario (image collée / déposée / choisie) ----------
+   Rangée réduite (JPEG ≤ ~120 Ko) dans sc.image, directement dans plan.progression,
+   comme l'image d'une case du plan (shrinkImage/imgSrc d'app.js). Sert à l'écran et
+   sur la page de garde du sujet généré (Word / PDF). */
+function progDefinirImage(id, i, url){
+  progScnMaj(id, i, sc => { if(url) sc.image = url; else delete sc.image; });
+  renderProgression();
+}
+function progChoisirImage(id, i){
+  if(typeof pickImage === "function") pickImage(url => progDefinirImage(id, i, url));
+}
+function progImageDepuisFichier(file, cb){
+  if(!file || !/^image\//.test(file.type || "")){ if(typeof toast === "function") toast("Ce n'est pas une image."); return; }
+  const rd = new FileReader();
+  rd.onerror = () => { if(typeof toast === "function") toast("Image illisible."); };
+  rd.onload = () => { const im = new Image();
+    im.onerror = () => { if(typeof toast === "function") toast("Image illisible."); };
+    im.onload = () => { const url = (typeof shrinkImage === "function") ? shrinkImage(im) : "";
+      if(url) cb(url); else if(typeof toast === "function") toast("Image trop lourde, même réduite : choisissez-en une plus simple."); };
+    im.src = rd.result; };
+  rd.readAsDataURL(file);
+}
+
 /* ---------- Pièces jointes (fichiers) d'un scénario ---------- */
 function progChoisirRessources(id, i){
   const inp = document.createElement("input");
@@ -483,19 +552,36 @@ function progHtmlFichiers(sc, edit, i){
     + barre + `</div>`;
 }
 
-/* Bloc d'un scénario en lecture seule : reprend les rubriques et les intitulés de CPRO. */
-function progHtmlTP(it, edit){
-  const tps = (it && it.tps) || []; if(!tps.length) return `<p class="hint">Aucun scénario.</p>`;
+/* Rubrique « Illustration » : image collée/déposée/choisie (éditeur), ou simple
+   aperçu (lecture seule). L'image sert aussi de visuel sur la page de garde du sujet. */
+function progHtmlIllus(sc, edit, i){
+  const url = (typeof imgSrc === "function") ? imgSrc(sc && sc.image) : "";
+  if(!edit) return url ? `<div class="pg-rub pg-rub-illus"><img class="pg-illus-img" src="${esc(url)}" alt="Illustration du scénario"></div>` : "";
+  return `<div class="pg-rub pg-rub-illus"><h5>Illustration (écran et page de garde)</h5>`
+    + `<div class="pg-illus${url ? " rempli" : ""}" data-pg-illus data-scn="${i}" tabindex="0" title="Collez une image (Ctrl + V), déposez un fichier, ou cliquez pour choisir">`
+    + (url ? `<img class="pg-illus-img" src="${esc(url)}" alt=""><button type="button" class="pg-illus-x" data-pg-act="retirerImage" data-i="${i}" title="Retirer l'image">✕</button>`
+           : `<span class="pg-illus-vide">📋 Collez une image (Ctrl + V), déposez un fichier ou cliquez pour choisir</span>`)
+    + `</div></div>`;
+}
+
+/* Un scénario en lecture seule (rubriques et intitulés de CPRO). `opts.actions` ajoute
+   les boutons de génération (Word/PDF) ; `opts.auteur` montre « par … ». */
+function progHtmlTpUn(tp, i, opts){
+  opts = opts || {};
   const lignes = s => progLignesHtml(s);
   const rub = (titre, contenu) => contenu ? `<div class="pg-rub"><h5>${titre}</h5><div>${contenu}</div></div>` : "";
-  return `<div class="pg-tps"><h4>Scénarios <span>${tps.length}</span></h4>` + tps.map((tp, i) => {
-    const cs = (tp.comps || []).map(c => `<i class="nv0" title="${esc(compLabel(c))}">${esc(c)}</i>`).join("");
-    const cr = Object.entries(tp.criteres || {});
-    const secteur = (tp.secteurs || []).map(L => `<span title="${esc(PROG_SECTEURS[L][0])}">${esc(PROG_SECTEURS[L][1])}</span>`).join("<br>");
-    const liaison = (cr.length ? `<dl class="pg-tp-cr">${cr.map(([c, ts]) => `<dt title="${esc(compLabel(c))}">${esc(c)}</dt><dd>${ts.map(esc).join("<br>")}</dd>`).join("")}</dl>` : "")
-      + (tp.taches && tp.taches.length ? `<p class="pg-tp-t">Tâches : ${tp.taches.map(t => `<span title="${esc(tacheLabel(t))}">${esc(t)}</span>`).join(", ")}</p>` : "");
-    return `<details class="pg-tp" open><summary><span class="pg-tp-ti">${esc(tp.titre || "(sans titre)")}</span>${cs ? `<span class="pg-tp-cs">${cs}</span>` : ""}${edit ? `<button type="button" class="pg-tp-x" data-pg-act="retirerTP" data-i="${i}" title="Retirer ce TP de la séquence">✕</button>` : ""}</summary>
+  const cs = (tp.comps || []).map(c => `<i class="nv0" title="${esc(compLabel(c))}">${esc(c)}</i>`).join("");
+  const cr = Object.entries(tp.criteres || {});
+  const secteur = (tp.secteurs || []).map(L => `<span title="${esc(PROG_SECTEURS[L][0])}">${esc(PROG_SECTEURS[L][1])}</span>`).join("<br>");
+  const liaison = (cr.length ? `<dl class="pg-tp-cr">${cr.map(([c, ts]) => `<dt title="${esc(compLabel(c))}">${esc(c)}</dt><dd>${ts.map(esc).join("<br>")}</dd>`).join("")}</dl>` : "")
+    + (tp.taches && tp.taches.length ? `<p class="pg-tp-t">Tâches : ${tp.taches.map(t => `<span title="${esc(tacheLabel(t))}">${esc(t)}</span>`).join(", ")}</p>` : "");
+  const nom = opts.auteur ? progAuteurNom(tp) : "";
+  const actions = opts.actions ? `<span class="pg-tp-gen">`
+    + `<button type="button" class="pg-scn-gen" data-pg-act="sujetWord" data-i="${i}" title="Générer le sujet en Word">⬇ Word</button>`
+    + `<button type="button" class="pg-scn-gen" data-pg-act="sujetPrint" data-i="${i}" title="Aperçu imprimable → PDF">🖨 PDF</button></span>` : "";
+  return `<details class="pg-tp" open><summary><span class="pg-tp-ti">${esc(tp.titre || "(sans titre)")}</span>${cs ? `<span class="pg-tp-cs">${cs}</span>` : ""}${nom ? `<span class="pg-tp-auteur" title="Scénario d'un collègue — consultable, non modifiable">par ${esc(nom)}</span>` : ""}${actions}</summary>
       <div class="pg-tp-body">
+        ${progHtmlIllus(tp, false, i)}
         ${rub("Secteur(s) d'activité", secteur)}
         ${rub("Description du contexte / Mise en situation professionnelle", lignes(tp.mise))}
         ${rub("Problématique liée au métier / Missions à réaliser", lignes(tp.pb))}
@@ -507,12 +593,17 @@ function progHtmlTP(it, edit){
         ${progHtmlFichiers(tp, false, i)}
       </div>
     </details>`;
-  }).join("") + `</div>`;
+}
+/* Bloc « scénarios » en lecture seule (lecteur, ou impression). */
+function progHtmlTP(it, edit){
+  const tps = (it && it.tps) || []; if(!tps.length) return `<p class="hint">Aucun scénario.</p>`;
+  return `<div class="pg-tps"><h4>Scénarios <span>${tps.length}</span></h4>`
+    + tps.map((tp, i) => progHtmlTpUn(tp, i, { actions: !progImpr })).join("") + `</div>`;
 }
 
 /* ---------- Scénarios éditables (créés dans l'appli ou importés) ---------- */
 function progScnVide(){
-  return { src: "scn_" + Math.random().toString(36).slice(2, 8), titre: "", secteurs: [],
+  return { src: "scn_" + Math.random().toString(36).slice(2, 8), auteur: progMonEmail(), titre: "", secteurs: [],
     mise: "", pb: "", mat: "", liens: "", ress: "", savoirs: "",
     comps: [], criteres: {}, taches: [] };
 }
@@ -529,11 +620,13 @@ function progTacheComps(taches){
   return s;
 }
 
-/* Éditeur de scénarios « façon CPRO » (mode édition). */
-function progHtmlScnEditor(it){
+/* Éditeur de scénarios « façon CPRO ». Chaque scénario n'est éditable que par son
+   auteur ; ceux des collègues s'affichent en lecture (consultables, « par … »). */
+function progHtmlScnEditor(it, a){
   const scns = (it && it.tps) || [];
   const compsRef = refOf(plan).comps, tachesRef = refOf(plan).taches, ordre = compsRef.map(c => c.code);
   const body = scns.map((sc, i) => {
+    if(!progScnEditable(sc, a)) return progHtmlTpUn(sc, i, { actions: true, auteur: true });
     const comps = (sc.comps || []).slice().sort((a, b) => ordre.indexOf(a) - ordre.indexOf(b));
     const taches = sc.taches || [], sugg = progTacheComps(taches);
     const sec = PROG_SECTEUR_LETTRES.split("").map(L =>
@@ -562,6 +655,7 @@ function progHtmlScnEditor(it){
         <button type="button" class="pg-scn-x" data-pg-act="retirerTP" data-i="${i}" title="Supprimer ce scénario">🗑 Supprimer</button>
       </div>
       <div class="pg-scn-body">
+        ${progHtmlIllus(sc, true, i)}
         <div class="pg-rub"><h5>Secteur(s) d'activité</h5><div class="pg-secs">${sec}</div></div>
         ${rub("mise", "Description du contexte / Mise en situation professionnelle", "Contexte, lieu, rôle de l'élève…")}
         ${rub("pb", "Problématique liée au métier / Missions à réaliser", "Une mission par ligne")}
@@ -619,6 +713,7 @@ function progSujetBlocs(sc){
   const aC9 = comps.includes("C9");
   const b = [];
   b.push({ t: "cover", titre, sous: "Épreuve E32 – Maintenance · Unité U32",
+    illus: (typeof imgSrc === "function" ? imgSrc(sc.image) : "") || "",
     meta: ["Lycée professionnel Patu de Rosemont", "Baccalauréat professionnel MELEC", an,
            "Nom : ……………………………………    Classe : …………    Date : ……………"] });
   b.push({ t: "pb" });
@@ -668,7 +763,7 @@ function progBlocsHtml(blocs, logoUrl){
   const li = s => `<div class="li">${esc(s)}</div>`;
   return blocs.map(bl => {
     switch(bl.t){
-      case "cover": return `<section class="cover">${logoUrl ? `<img class="logo" src="${esc(logoUrl)}" alt="">` : ""}<h1>${esc(bl.titre)}</h1><p class="sous">${esc(bl.sous)}</p><div class="meta">${bl.meta.map(m => `<div>${esc(m)}</div>`).join("")}</div></section>`;
+      case "cover": return `<section class="cover">${logoUrl ? `<img class="logo" src="${esc(logoUrl)}" alt="">` : ""}<h1>${esc(bl.titre)}</h1><p class="sous">${esc(bl.sous)}</p>${bl.illus ? `<img class="illus" src="${esc(bl.illus)}" alt="">` : ""}<div class="meta">${bl.meta.map(m => `<div>${esc(m)}</div>`).join("")}</div></section>`;
       case "h2": return `<h2>${esc(bl.x)}</h2>`;
       case "p": return `<p${bl.b ? ' class="b"' : ""}>${esc(bl.x)}</p>`;
       case "ul": return `<ul>${bl.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`;
@@ -688,7 +783,8 @@ function progSujetImprimer(sc){
     .cover{height:245mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
     .cover .logo{max-width:70mm;max-height:45mm;margin-bottom:14mm}
     .cover h1{font-size:26pt;color:#1f3864;margin:0 0 6mm;max-width:150mm}
-    .cover .sous{font-size:14pt;color:#334155;margin:0 0 16mm}
+    .cover .sous{font-size:14pt;color:#334155;margin:0 0 12mm}
+    .cover .illus{max-width:120mm;max-height:85mm;object-fit:contain;margin:0 0 14mm;border:1px solid #e2e8f0;border-radius:4px}
     .cover .meta{font-size:12pt;color:#475569;line-height:2}
     h2{font-size:14pt;color:#1f3864;border-bottom:2px solid #c7d2fe;padding-bottom:2px;margin:9mm 0 3mm;break-after:avoid}
     h3{font-size:12pt;color:#1f3864;margin:6mm 0 2mm;break-after:avoid}
@@ -716,12 +812,19 @@ function progPngDims(b){
     if(w && h && w < 1e5 && h < 1e5) return { w, h }; } catch(e){}
   return { w: 300, h: 120 };
 }
-function progBlocsDocx(blocs, logo){
+function progBlocsDocx(blocs, logo, illus){
   const run = (s, o) => { o = o || {}; return `<w:r><w:rPr>${o.b ? "<w:b/>" : ""}${o.i ? "<w:i/>" : ""}${o.sz ? `<w:sz w:val="${o.sz}"/><w:szCs w:val="${o.sz}"/>` : ""}${o.color ? `<w:color w:val="${o.color}"/>` : ""}</w:rPr><w:t xml:space="preserve">${esc(s || "")}</w:t></w:r>`; };
   const para = (inner, o) => { o = o || {}; return `<w:p><w:pPr>${o.align ? `<w:jc w:val="${o.align}"/>` : ""}${(o.spB || o.spA) ? `<w:spacing${o.spB ? ` w:before="${o.spB}"` : ""}${o.spA != null ? ` w:after="${o.spA}"` : ""}/>` : ""}</w:pPr>${inner}</w:p>`; };
   const pb = `<w:p><w:r><w:br w:type="page"/></w:r></w:p>`;
-  const cx = 1080000, dims = logo ? progPngDims(logo) : { w: 3, h: 1 }, cy = Math.round(cx * dims.h / dims.w);
-  const img = () => `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="240"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="1" name="logo"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="1" name="logo"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+  /* Un dessin « inline » centré, pour une image embarquée (rId). */
+  const dessin = (rId, cx, cy, picId, nom) => `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="240"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${picId}" name="${nom}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${picId}" name="${nom}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+  const lcx = 1080000, ldims = logo ? progPngDims(logo) : { w: 3, h: 1 }, lcy = Math.round(lcx * ldims.h / ldims.w);
+  const imgLogo = () => dessin("rId1", lcx, lcy, 1, "logo");
+  let imgIllus = () => "";
+  if(illus && illus.bytes){ const maxW = 3300000, maxH = 2500000;      // ~3,5 × 2,6 pouces
+    const k = Math.min(maxW / (illus.w || 4), maxH / (illus.h || 3));
+    const cx = Math.max(1, Math.round((illus.w || 4) * k)), cy = Math.max(1, Math.round((illus.h || 3) * k));
+    imgIllus = () => dessin("rId2", cx, cy, 2, "illustration"); }
   const bord = `<w:tblBorders><w:top w:val="single" w:sz="4" w:color="94A3B8"/><w:left w:val="single" w:sz="4" w:color="94A3B8"/><w:bottom w:val="single" w:sz="4" w:color="94A3B8"/><w:right w:val="single" w:sz="4" w:color="94A3B8"/><w:insideH w:val="single" w:sz="4" w:color="94A3B8"/><w:insideV w:val="single" w:sz="4" w:color="94A3B8"/></w:tblBorders>`;
   const W0 = 6800, WN = 700, totalW = W0 + WN * 4;
   const cell = (txt, w, o) => { o = o || {}; return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.sh ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.sh}"/>` : ""}<w:vAlign w:val="center"/></w:tcPr>${para(run(txt, { b: o.b, sz: o.sz || 18, color: o.color }), { align: o.align, spA: 0 })}</w:tc>`; };
@@ -733,8 +836,9 @@ function progBlocsDocx(blocs, logo){
   }).join("");
   const body = blocs.map(bl => {
     switch(bl.t){
-      case "cover": return (logo ? img() : "") + para(run(bl.titre, { b: true, sz: 48, color: "1F3864" }), { align: "center", spA: 120 })
-        + para(run(bl.sous, { sz: 28, color: "334155" }), { align: "center", spA: 360 })
+      case "cover": return (logo ? imgLogo() : "") + para(run(bl.titre, { b: true, sz: 48, color: "1F3864" }), { align: "center", spA: 120 })
+        + para(run(bl.sous, { sz: 28, color: "334155" }), { align: "center", spA: (illus && illus.bytes) ? 200 : 360 })
+        + (illus && illus.bytes ? imgIllus() : "")
         + bl.meta.map(m => para(run(m, { sz: 24 }), { align: "center", spA: 120 })).join("");
       case "pb": return pb;
       case "h2": return para(run(bl.x, { b: true, sz: 28, color: "1F3864" }), { spB: 240, spA: 80 });
@@ -755,19 +859,30 @@ async function progSujetWord(sc){
   const suj = progSujetBlocs(sc);
   let logo = null;
   try { const r = await fetch("logo.png"); if(r.ok) logo = new Uint8Array(await r.arrayBuffer()); } catch(e){}
+  /* Illustration du scénario : décodée en octets JPEG + dimensions, pour la page de garde. */
+  let illus = null;
+  const iu = (typeof imgSrc === "function") ? imgSrc(sc.image) : "";
+  if(iu){ try {
+    const bin = atob(iu.slice(iu.indexOf(",") + 1)), arr = new Uint8Array(bin.length);
+    for(let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
+    const d = await new Promise(res => { const im = new Image();
+      im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => res({ w: 4, h: 3 }); im.src = iu; });
+    illus = { bytes: arr, w: d.w, h: d.h };
+  } catch(e){ illus = null; } }
   const ctypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`;
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`;
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
   const drels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${logo ? `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>` : ""}</Relationships>`;
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${logo ? `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>` : ""}${illus ? `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/illustration.jpeg"/>` : ""}</Relationships>`;
   const files = {
     "[Content_Types].xml": ctypes,
     "_rels/.rels": rels,
     "word/_rels/document.xml.rels": drels,
-    "word/document.xml": progBlocsDocx(suj.blocs, logo)
+    "word/document.xml": progBlocsDocx(suj.blocs, logo, illus)
   };
   if(logo) files["word/media/logo.png"] = logo;
+  if(illus) files["word/media/illustration.jpeg"] = illus.bytes;
   download(suj.nom + ".docx", zipStore(files), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
 }
 
@@ -819,6 +934,7 @@ function progWire(){
       else if(quoi === "importTP" && id) progChoisirFichiers(id);
       else if(quoi === "ajouterFichiers" && id) progChoisirRessources(id, +act.dataset.i);
       else if(quoi === "retirerFichier" && id) progRetirerFichier(id, +act.dataset.i, act.dataset.fid);
+      else if(quoi === "retirerImage" && id) progDefinirImage(id, +act.dataset.i, null);
       else if(quoi === "creerScenario" && id){ progScnNouveau(id); renderProgression(); }
       else if((quoi === "sujetWord" || quoi === "sujetPrint" || quoi === "exportScpro") && id){
         const it = progItem(plan, id), sc = it && it.tps && it.tps[+act.dataset.i];
@@ -827,25 +943,45 @@ function progWire(){
         if(window.confirm("Supprimer ce scénario ?")){ progEcrire(id, it => { if(it.tps){ it.tps.splice(i, 1); if(!it.tps.length) delete it.tps; } }); renderProgression(); } }
       else if(quoi === "deplier"){ if(progOuvertes.size) progOuvertes.clear(); else progSequences(plan, activeYear).forEach(a => progOuvertes.add(a.id)); renderProgression(); }
       else if(quoi === "reprendre" && id){
-        const a = progSequences(plan, activeYear).find(x => x.id === id); if(!a) return;
+        const a = progSequences(plan, activeYear).find(x => x.id === id); if(!a || !progPeutSeq(a)) return;
         const comps = progCompsDe(plan, activeYear, a); let n = 0;
         progEcrire(id, it => { it.niveaux = it.niveaux || {}; comps.forEach(c => { const av = progPrecedent(plan, activeYear, a, c); if(av && !it.niveaux[c]){ it.niveaux[c] = av; n++; } }); });
         renderProgression(); toast(n + " niveau" + (n > 1 ? "x repris" : " repris") + " — ajustez ceux qui doivent monter.");
       }
       return;
     }
+    const illus = t.closest("[data-pg-illus]");
+    if(illus){ const id = idDe(illus), i = +illus.dataset.scn;
+      const sc = (progItem(plan, id).tps || [])[i];
+      if(progModifiable() && sc && !(typeof imgSrc === "function" && imgSrc(sc.image))) progChoisirImage(id, i);
+      return; }
     const cel = t.closest(".pg-cel");
-    if(cel){ const a = progSequences(plan, activeYear).find(x => x.id === cel.dataset.sy); if(!a) return;
+    if(cel){ const a = progSequences(plan, activeYear).find(x => x.id === cel.dataset.sy); if(!a || !progPeutSeq(a)) return;
       const n = (progItem(plan, a.id).niveaux || {})[cel.dataset.c] || 0;
       if(progFixerNiveau(a.id, cel.dataset.c, n >= 4 ? 0 : n + 1)) renderProgression(); return; }
     const bn = t.closest(".pg-btns button");
     if(bn){ const id = idDe(bn), code = bn.closest(".pg-nv").dataset.c, n = +bn.dataset.n;
+      const a = progSequences(plan, activeYear).find(x => x.id === id); if(!progPeutSeq(a)) return;
       const cur = (progItem(plan, id).niveaux || {})[code] || 0;
       if(progFixerNiveau(id, code, cur === n ? 0 : n)) renderProgression(); return; }
     const tete = t.closest("[data-pg-bascule]"); if(tete) basculer(idDe(tete));
   });
   v.addEventListener("keydown", e => { const tete = e.target.closest && e.target.closest("[data-pg-bascule]");
     if(tete && e.target === tete && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); basculer(idDe(tete)); } });
+  /* Illustration d'un scénario : coller (Ctrl+V sur la zone) ou déposer une image. */
+  v.addEventListener("paste", e => {
+    const zone = e.target.closest && e.target.closest("[data-pg-illus]"); if(!zone || !progModifiable()) return;
+    const items = (e.clipboardData && e.clipboardData.items) || [];
+    for(const it of items){ if(it.type && it.type.indexOf("image") === 0){ const f = it.getAsFile();
+      if(f){ e.preventDefault(); const id = idDe(zone), i = +zone.dataset.scn; progImageDepuisFichier(f, url => progDefinirImage(id, i, url)); return; } } }
+  });
+  v.addEventListener("dragover", e => { if(e.target.closest && e.target.closest("[data-pg-illus]")) e.preventDefault(); });
+  v.addEventListener("drop", e => {
+    const zone = e.target.closest && e.target.closest("[data-pg-illus]"); if(!zone || !progModifiable()) return;
+    e.preventDefault();
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if(f){ const id = idDe(zone), i = +zone.dataset.scn; progImageDepuisFichier(f, url => progDefinirImage(id, i, url)); }
+  });
   v.addEventListener("input", e => {
     const t = e.target; if(!t.dataset || t.dataset.scn === undefined) return;   // saisie d'un scénario
     const id = idDe(t); if(!id) return; const i = +t.dataset.scn;
@@ -863,6 +999,7 @@ function progWire(){
       persistDebounced(); renderProgression(); return;
     }
     if(t.matches("[data-pg-plus]") && t.value){ const id = idDe(t), code = t.value;
+      const a = progSequences(plan, activeYear).find(x => x.id === id); if(!progPeutSeq(a)){ renderProgression(); return; }
       progEcrire(id, it => { it.plus = it.plus || []; if(!it.plus.includes(code)) it.plus.push(code); });
       renderProgression(); return; }
     /* --- scénarios --- */

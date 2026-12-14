@@ -338,6 +338,14 @@ body.mode-prog .subbar .switch,body.mode-prog .subbar .tool-group{display:none}
 .pg-contexte summary{cursor:pointer;font-weight:600;color:var(--muted)}
 .pg-contexte dl{margin:8px 0 0;display:grid;grid-template-columns:minmax(140px,240px) 1fr;gap:4px 14px}
 .pg-contexte dt{font-weight:600}.pg-contexte dd{margin:0}
+.pg-extrait{margin:10px 0 4px;font-size:12px}
+.pg-extrait summary{cursor:pointer;font-weight:600;color:var(--muted)}
+.pg-ex-cadre{overflow-x:auto;margin:8px 0 0}
+table.pg-ex{border-collapse:collapse;width:100%;table-layout:fixed}
+.pg-ex th,.pg-ex td{border:1px solid var(--line);padding:4px 7px;font-size:11px;text-align:center;vertical-align:middle}
+.pg-ex thead th{background:#f1f5f9;color:var(--muted);font-weight:700;width:auto}
+.pg-ex tbody th{background:#f8fafc;text-align:left;font-weight:600;color:#475569;white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+.pg-ex-c{font-weight:600;line-height:1.25;border-radius:3px}
 .pg-cols{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(320px,1fr);gap:22px;margin-top:10px}
 .pg-champ{margin-bottom:10px}
 .pg-champ label,.pg-niveaux h4{display:block;font-size:12px;font-weight:700;color:#334155;margin:0 0 4px}
@@ -388,7 +396,7 @@ body.mode-prog .subbar .switch,body.mode-prog .subbar .tool-group{display:none}
   body.print-prog .scroll,body.print-prog #printHead{display:none!important}
   body.print-prog .prog{display:block!important;overflow:visible!important;padding:0;page:progression}
   body.print-prog #progTitreImpr{display:block;font-size:16px;font-weight:800;color:#4338ca;margin:0 0 6mm;page:progression}
-  body.print-prog .pg-barre,body.print-prog .pg-aide,body.print-prog .pg-nv-actions,body.print-prog .pg-chevron,body.print-prog .pg-contexte{display:none!important}
+  body.print-prog .pg-barre,body.print-prog .pg-aide,body.print-prog .pg-nv-actions,body.print-prog .pg-chevron,body.print-prog .pg-contexte,body.print-prog .pg-extrait{display:none!important}
   body.print-prog .pg-carte{break-inside:avoid;box-shadow:none}
   body.print-prog .pg-cols{grid-template-columns:1fr 1fr;gap:12px}
   body.print-prog .pg-champ textarea{border-color:#e2e8f0}
@@ -413,6 +421,8 @@ body.mode-prog .subbar .switch,body.mode-prog .subbar .tool-group{display:none}
 .pg-tp-ti{flex:1;min-width:0;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pg-tp-cs{display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end}
 .pg-tp-cs i{font-style:normal;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px}
+.pg-tp-auteur{font-size:11px;color:var(--muted);font-style:italic;white-space:nowrap}
+.pg-tp-gen{display:flex;gap:4px;white-space:nowrap}
 .pg-tp-x{width:24px;height:24px;padding:0;justify-content:center;border-color:transparent;color:var(--muted);background:transparent}
 .pg-tp-x:hover{background:#fee2e2;color:var(--danger)}
 .pg-tp>*:not(summary){margin:0 12px 8px}
@@ -452,6 +462,14 @@ body.mode-prog .subbar .switch,body.mode-prog .subbar .tool-group{display:none}
 .pg-fich-t{font-size:11px;color:var(--muted);white-space:nowrap}
 .pg-fich-x{width:20px;height:20px;padding:0;justify-content:center;border:none;background:transparent;color:var(--muted);font-size:11px}
 .pg-fich-x:hover{color:var(--danger)}
+.pg-illus{position:relative;border:1px dashed var(--line);border-radius:10px;background:#f8fafc;min-height:72px;display:flex;align-items:center;justify-content:center;text-align:center;cursor:pointer;overflow:hidden;padding:8px}
+.pg-illus:focus{outline:2px solid var(--brand);outline-offset:2px}
+.pg-illus.rempli{cursor:default;background:#fff;border-style:solid}
+.pg-illus-vide{font-size:12px;color:var(--muted);max-width:360px}
+.pg-illus-img{max-width:100%;max-height:220px;object-fit:contain;border-radius:6px;display:block}
+.pg-rub-illus>.pg-illus-img{max-height:160px}
+.pg-illus-x{position:absolute;top:6px;right:6px;width:24px;height:24px;padding:0;justify-content:center;border:none;border-radius:50%;background:rgba(15,23,42,.6);color:#fff;font-size:12px}
+.pg-illus-x:hover{background:var(--danger)}
 .pg-fich-add{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .pg-fich-tot{font-size:11px;color:var(--muted)}
 .pg-fich-tot.plein{color:var(--danger);font-weight:700}

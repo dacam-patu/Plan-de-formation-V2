@@ -16,7 +16,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
-const { ROLES, NIVEAU, fusionEditeur, fusionContributeur, sansProgression } = require('./droits.js');
+const { ROLES, NIVEAU, fusionEditeur, fusionContributeur, fusionProgression, sansProgression } = require('./droits.js');
 
 const COOKIE = 'pdf_session';
 const SESSION_DAYS = 30;
@@ -352,21 +352,29 @@ function createApp({ query, staticDir, filesDir = null, trustProxy = false, send
     ['PUT', /^\/plans\/([^/]+)$/, 'user', async ({ me, params, body }) => {
       const a = await requirePlan(params[0], me, 'edit');
       const f = planFields(body);
+      const cur = (await q(`select name, data, ${REV} from plans where id = $1`, [params[0]]))[0];
+      if (!cur) throw new HttpError(404, 'Plan introuvable.');
+      const ancien = cur.data && typeof cur.data === 'object' ? cur.data : {};
       let rev = body.rev == null ? null : String(body.rev);
+      let base;
       if (a.niveau < 3) {
         /* Contributeur ou éditeur : on repart de la version en base et on n'y reporte
            que ce que le rôle autorise (droits.js). Le nom du plan ne change pas. */
-        const cur = (await q(`select name, data, ${REV} from plans where id = $1`, [params[0]]))[0];
-        if (!cur) throw new HttpError(404, 'Plan introuvable.');
         if (rev !== null && rev !== cur.updated_at) {
           if (Number.isNaN(Date.parse(rev))) throw new HttpError(400, 'Version du plan illisible.');
           throw new HttpError(409, 'Ce plan a été modifié par quelqu\'un d\'autre.');
         }
-        const ancien = cur.data && typeof cur.data === 'object' ? cur.data : {};
-        const fusion = a.niveau === 2 ? fusionEditeur(ancien, body.data) : fusionContributeur(ancien, body.data, me.email);
-        if (!fusion) throw new HttpError(403, "Votre adresse e-mail n'est rattachée à aucun professeur de ce plan : demandez au responsable du plan de l'ajouter dans « Professeurs ».");
-        f.name = cur.name; f.data = JSON.stringify(fusion); rev = cur.updated_at;
+        base = a.niveau === 2 ? fusionEditeur(ancien, body.data) : fusionContributeur(ancien, body.data, me.email);
+        if (!base) throw new HttpError(403, "Votre adresse e-mail n'est rattachée à aucun professeur de ce plan : demandez au responsable du plan de l'ajouter dans « Professeurs ».");
+        f.name = cur.name; rev = cur.updated_at;
+      } else {
+        base = (body.data && typeof body.data === 'object' && !Array.isArray(body.data)) ? body.data : {};
       }
+      /* La progression est fusionnée finement pour TOUS les rôles : chaque scénario
+         reste à son auteur, les champs communs au(x) professeur(s) de la séquence. */
+      const prog = fusionProgression(ancien, body.data, me.email, a.niveau);
+      if (prog === undefined) delete base.progression; else base.progression = prog;
+      f.data = JSON.stringify(base);
       const rows = await q(
         `update plans
             set name = $2, data = $3::jsonb,

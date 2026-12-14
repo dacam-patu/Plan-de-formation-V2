@@ -154,5 +154,21 @@ check('aller-retour : tâches', run('tpX.taches'), ['T 4-2']);
 check('aller-retour : secteurs', run('tpX.secteurs'), ['D']);
 check('aller-retour : textes conservés', run('[tpX.titre, tpX.pb, tpX.mat, tpX.savoirs]'), ['Export test', 'Mission 1\nMission 2', 'Multimètre', "Loi d'Ohm"]);
 
+console.log('\n[G] Illustration du scénario (écran + page de garde)');
+exec(`var scI = { titre:"TP barrière", secteurs:["D"], mise:"Contexte.", pb:"Mission", mat:"", liens:"", ress:"", savoirs:"",
+  comps:["C8"], criteres:{}, taches:[], image:"data:image/jpeg;base64,/9j/abcDEF123+/=" };
+  var bI = progSujetBlocs(scI); var coverI = bI.blocs.find(x => x.t === "cover");
+  var docxAvec = progBlocsDocx(bI.blocs, null, { bytes:[1,2,3], w:400, h:300 });
+  var docxSans = progBlocsDocx(bI.blocs, null, null);`);
+check('image valide : reprise sur la page de garde (bloc cover)', run('coverI.illus'), "data:image/jpeg;base64,/9j/abcDEF123+/=");
+check('Word : illustration embarquée (rId2 + dessin)', run('/r:embed="rId2"/.test(docxAvec) && /name="illustration"/.test(docxAvec)'), true);
+check('Word : sans image, pas de rId2', run('/rId2/.test(docxSans)'), false);
+check('image ignorée si data URL invalide', run('progSujetBlocs(Object.assign({}, scI, { image:"http://x/y.png" })).blocs.find(x=>x.t==="cover").illus'), "");
+
+console.log('\n[H] Extrait du plan sur les semaines de la séquence');
+check('extrait : 2 semaines pour une séquence sur S0–S1', run('progExtraitPlan(P,0,progSequences(P,0)[0]).weeks.length'), 2);
+check('extrait : des lignes du plan (hors ligne des séquences) apparaissent', run('progExtraitPlan(P,0,progSequences(P,0)[0]).rows.length >= 1'), true);
+check('extrait : la ligne des séquences elle-même est exclue', run('progExtraitPlan(P,0,progSequences(P,0)[0]).rows.every(r => r.label !== "Thématiques - Domaines")'), true);
+
 console.log('\n' + (failures ? failures + ' verification(s) en echec' : 'Toutes les verifications passent'));
 process.exit(failures ? 1 : 0);

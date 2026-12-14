@@ -357,6 +357,42 @@ function rawClient(base, call) {
     check('suppression du plan : ses pieces jointes effacees du disque', !fs.existsSync(path.join(filesDir, PF)), path.join(filesDir, PF));
   }
 
+  console.log('\n[4 quinquies] Progression collaborative : scenarios par auteur, sequences par prof');
+  {
+    const PG = '66666666-6666-4666-8666-666666666666';
+    const base = () => ({ name: 'Plan collab', teachers: [{ id: 't-bob', name: 'Bob', email: 'bob@ex.fr' }, { id: 't-car', name: 'Carol', email: 'carol@ex.fr' }],
+      years: [{ label: '1re', semesters: ['S1'], weeks: [{ week: 36 }],
+        rows: [{ id: 'r1', label: 'Seq', activities: [{ id: 'seq1', text: 'Seq 1', start: 0, end: 0, teachers: ['t-bob'] }] }], bands: [] }] });
+    const prog = items => ({ lignes: {}, items });
+    const revOf = async qui => (await qui('GET', '/api/plans/' + PG)).data.updated_at;
+    const seq1 = async () => (await alice('GET', '/api/plans/' + PG)).data.data.progression.items.seq1;
+    const envoi = async (qui, p) => { const d = base(); d.progression = prog(p); return qui('PUT', '/api/plans/' + PG, { name: 'x', data: d, rev: await revOf(qui) }); };
+    await alice('POST', '/api/plans', { id: PG, name: 'Plan collab', data: base() });
+    await alice('PUT', '/api/plans/' + PG + '/editors/' + B, { role: 'contributeur' });
+    await alice('PUT', '/api/plans/' + PG + '/editors/' + C, { role: 'contributeur' });
+
+    let r = await envoi(bob, { seq1: { tps: [{ src: 's-bob', auteur: 'bob@ex.fr', titre: 'TP de Bob' }] } });
+    check('contributeur : il cree son scenario', r.status === 200 && (await seq1()).tps.length === 1 && (await seq1()).tps[0].titre === 'TP de Bob', r);
+
+    await envoi(carol, { seq1: { tps: [{ src: 's-bob', auteur: 'bob@ex.fr', titre: 'PIRATE' }, { src: 's-car', auteur: 'carol@ex.fr', titre: 'TP de Carol' }] } });
+    let it = await seq1();
+    check('le scenario d un collegue n est pas modifiable', (it.tps.find(x => x.src === 's-bob') || {}).titre === 'TP de Bob', it.tps);
+    check('chacun cree le sien', (it.tps.find(x => x.src === 's-car') || {}).titre === 'TP de Carol', it.tps);
+
+    const tousTps = [{ src: 's-bob', auteur: 'bob@ex.fr', titre: 'TP de Bob' }, { src: 's-car', auteur: 'carol@ex.fr', titre: 'TP de Carol' }];
+    await envoi(carol, { seq1: { tps: tousTps, niveaux: { C1: 3 } } });
+    check('non-enseignant : niveaux de la sequence ignores', !((await seq1()).niveaux || {}).C1, (await seq1()).niveaux);
+    await envoi(bob, { seq1: { tps: tousTps, niveaux: { C1: 3 } } });
+    check('prof de la sequence : niveaux enregistres', ((await seq1()).niveaux || {}).C1 === 3, (await seq1()).niveaux);
+
+    await envoi(carol, { seq1: { tps: [{ src: 's-car', auteur: 'carol@ex.fr', titre: 'TP de Carol' }], niveaux: { C1: 3 } } });
+    check('un collegue ne peut pas supprimer le scenario d un autre', (await seq1()).tps.some(x => x.src === 's-bob'), (await seq1()).tps.map(x => x.src));
+    await envoi(bob, { seq1: { tps: [{ src: 's-car', auteur: 'carol@ex.fr', titre: 'TP de Carol' }], niveaux: { C1: 3 } } });
+    check('l auteur supprime son propre scenario', !(await seq1()).tps.some(x => x.src === 's-bob'), (await seq1()).tps.map(x => x.src));
+
+    await alice('DELETE', '/api/plans/' + PG);
+  }
+
   console.log('\n[5] Administration');
   r = await bob('GET', '/api/users');
   check('tout compte connecte lit la liste des comptes, sans les mots de passe',

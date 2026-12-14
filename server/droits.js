@@ -38,9 +38,64 @@ function sansProgression(data) {
   delete copie.progression;
   return copie;
 }
-function reporterProgression(res, recu) {
-  if (objet(recu) && objet(recu.progression)) res.progression = recu.progression;
+/* Fusion fine de la progression, appliquée à TOUS les rôles (voir le handler PUT) :
+   - champs communs d'une séquence (objectif, savoirs, évaluations, niveaux, compétences
+     ajoutées) : modifiables par un professeur DÉSIGNÉ sur cette séquence (a.teachers),
+     ou par un éditeur / responsable (niveau >= 2) ;
+   - scénarios (tps) : chacun appartient à son auteur (sc.auteur = e-mail du créateur).
+     Seul l'auteur modifie ou retire le sien ; les scénarios des autres sont intouchables.
+     Un scénario sans auteur (donnée ancienne) est traité comme « commun » à la séquence.
+   On repart toujours de la version en base : rien de reçu ne peut écraser le bien d'autrui. */
+const CHAMPS_SEQ = ['objectif', 'savoirs', 'evalDiag', 'evalForm', 'evalSom', 'remediation', 'ajustements'];
+
+function activitesParId(data) {
+  const m = new Map();
+  tableau(data && data.years).forEach(y => tableau(y && y.rows).forEach(r =>
+    tableau(r && r.activities).forEach(a => { if (objet(a) && a.id && !m.has(a.id)) m.set(a.id, a); })));
+  return m;
+}
+function fusionScenarios(anciens, recus, email, peutSeq) {
+  const jeControle = sc => { const a = String((sc && sc.auteur) || '').toLowerCase(); return a ? a === email : peutSeq; };
+  const parSrc = new Map();
+  anciens.forEach(sc => { if (objet(sc) && sc.src && !parSrc.has(sc.src)) parSrc.set(sc.src, sc); });
+  const res = [], pris = new Set();
+  recus.forEach(sc => {
+    if (!objet(sc) || !sc.src || pris.has(sc.src)) return;
+    const anc = parSrc.get(sc.src);
+    if (!anc) { if (email && String(sc.auteur || '').toLowerCase() === email) { res.push(sc); pris.add(sc.src); } }  // nouveau : seulement le mien
+    else { res.push(jeControle(anc) ? sc : anc); pris.add(sc.src); }
+  });
+  anciens.forEach(sc => {
+    if (!objet(sc) || !sc.src || pris.has(sc.src)) return;
+    if (!jeControle(sc)) res.push(sc);          // pas à moi : conservé ; à moi et absent de l'envoi : retiré
+    pris.add(sc.src);
+  });
   return res;
+}
+function fusionProgression(ancienData, recuData, email, niveau) {
+  const avant = objet(ancienData) && objet(ancienData.progression) ? ancienData.progression : null;
+  const recu = objet(recuData) && objet(recuData.progression) ? recuData.progression : null;
+  if (!recu) return avant || undefined;               // rien reçu (ou mal formé) : on garde l'existant
+  const moi = String(email || '').toLowerCase();
+  const ids = mesIdentifiants(ancienData, email);
+  const acts = activitesParId(ancienData);
+  const peutSeq = id => { if (niveau >= 2) return true; const a = acts.get(id); return !!a && tableau(a.teachers).some(t => ids.includes(t)); };
+  const lignes = (niveau >= 2 && objet(recu.lignes)) ? recu.lignes : (avant && objet(avant.lignes) ? avant.lignes : (objet(recu.lignes) ? recu.lignes : {}));
+  const avantItems = (avant && objet(avant.items)) ? avant.items : {};
+  const recuItems = objet(recu.items) ? recu.items : {};
+  const items = {};
+  for (const id of new Set([...Object.keys(avantItems), ...Object.keys(recuItems)])) {
+    const base = objet(avantItems[id]) ? avantItems[id] : {};
+    const rec = objet(recuItems[id]) ? recuItems[id] : {};
+    const ok = peutSeq(id), src = ok ? rec : base, out = {};
+    CHAMPS_SEQ.forEach(f => { if (src[f] !== undefined) out[f] = src[f]; });
+    if (src.niveaux !== undefined) out.niveaux = src.niveaux;
+    if (src.plus !== undefined) out.plus = src.plus;
+    const tps = fusionScenarios(tableau(base.tps), tableau(rec.tps), moi, ok);
+    if (tps.length) out.tps = tps;
+    if (Object.keys(out).length) items[id] = out;
+  }
+  return { lignes, items };
 }
 
 const estAMoi = (bloc, ids) => objet(bloc) && tableau(bloc.teachers).some(id => ids.includes(id));
@@ -64,7 +119,7 @@ function fusionEditeur(ancien, recu) {
       bands: Array.isArray(yr.bands) ? yr.bands.filter(objet) : tableau(y.bands)
     });
   });
-  return reporterProgression(res, recu);
+  return res;                 // progression traitée à part (fusionProgression)
 }
 
 /* Fusionne une liste de blocs rangés dans des « cases » (les lignes d'une année,
@@ -119,7 +174,7 @@ function fusionContributeur(ancien, recu, email) {
       bands: bandes
     });
   });
-  return reporterProgression(res, recu);
+  return res;                 // progression traitée à part (fusionProgression)
 }
 
-module.exports = { ROLES, NIVEAU, mesIdentifiants, fusionEditeur, fusionContributeur, sansProgression };
+module.exports = { ROLES, NIVEAU, mesIdentifiants, fusionEditeur, fusionContributeur, fusionProgression, sansProgression };

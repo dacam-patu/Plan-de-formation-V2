@@ -307,7 +307,7 @@ function progHtmlCarte(a, y){
   const nivCell = niv ? `<span class="pg-nvpill nv${niv}" title="Niveau visé le plus haut : ${niv} – ${PROG_NIVEAUX[niv - 1].nom}">${niv}</span>` : `<i class="pg-videcol">—</i>`;
   const codes = progCompsDe(plan, activeYear, a);
   const compsCell = codes.length
-    ? codes.map(c => `<span class="pg-codechip" title="${esc(c)}">${esc(c)}</span>`).join("")
+    ? codes.map(c => `<span class="pg-codechip" title="${esc(compLabel(c))}">${esc(c)}</span>`).join("")
     : `<i class="pg-videcol">—</i>`;
   return `<section class="pg-carte st-${st}${ouverte ? " ouverte" : ""}" data-id="${esc(a.id)}" style="--c:${esc(a.color || "#94a3b8")}">
     <header data-pg-bascule tabindex="0" role="button" aria-expanded="${ouverte}">

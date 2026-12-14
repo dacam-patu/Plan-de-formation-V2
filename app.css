@@ -407,7 +407,7 @@ table.pg-ex{border-collapse:collapse;width:100%;table-layout:fixed}
 .pg-cel:disabled{cursor:default;opacity:1}
 .vise{white-space:nowrap}.vise small{display:block;font-size:10px;color:var(--warn);font-weight:600}
 @media (max-width:1000px){ .pg-cols{grid-template-columns:1fr} .pg-evals{grid-template-columns:1fr} .pg-mini{display:none} }
-@page progression{ size:A4 portrait; margin:10mm; }
+@page progression{ size:A3 landscape; margin:8mm; }
 @media print{
   body.print-prog .scroll,body.print-prog #printHead{display:none!important}
   body.print-prog .prog{display:block!important;overflow:visible!important;padding:0;page:progression}
@@ -418,6 +418,16 @@ table.pg-ex{border-collapse:collapse;width:100%;table-layout:fixed}
   body.print-prog .pg-champ textarea{border-color:#e2e8f0}
   body.print-prog .pg-synth-cadre{overflow:visible;border:none}
   body.print-prog .pg-synth thead th,body.print-prog .pg-synth .c0{position:static}
+  /* Vue Séquences : tableau quadrillé simple, couleurs conservées */
+  body.print-prog .pg-tableau,body.print-prog .pg-tableau *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body.print-prog .pg-tableau{max-width:none;width:100%;border:1px solid #888;border-radius:0;overflow:visible;box-shadow:none;font-size:11px}
+  body.print-prog .pg-thead,body.print-prog .pg-tableau .pg-carte>header{gap:0;border-bottom:1px solid #888}
+  body.print-prog .pg-thead>span,body.print-prog .pg-tableau .pg-carte>header>span{border-right:1px solid #bbb;padding:3px 6px}
+  body.print-prog .pg-thead>span:last-child,body.print-prog .pg-tableau .pg-carte>header>span:last-child{border-right:0}
+  /* garder la colonne du chevron (vide) pour aligner les lignes sur l'en-tête */
+  body.print-prog .pg-tableau .pg-carte>header>.pg-chevron{display:inline-block!important;visibility:hidden}
+  body.print-prog .pg-tableau .pg-carte{border-top:1px solid #888}
+  body.print-prog .pg-tableau .pg-periode,body.print-prog .pg-tableau .pg-jalon{border-top:1px solid #888;border-radius:0}
 }
 
 /* ---------- Import de TP CPRO (.scpro) ---------- */

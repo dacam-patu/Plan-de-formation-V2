@@ -62,12 +62,13 @@ check('ligne choisie puis supprimée du plan : retour au choix automatique', run
 exec('delete P.progression');
 
 console.log('\n[B] Saisie, statut, niveau précédent');
-check('rien de saisi : à remplir', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'vide');
+check('rien de saisi : à remplir', run('progStatut(progItem(P,"ch1"))'), 'vide');
 check('lire la progression ne crée rien dans le plan', run('"progression" in P'), false);
 exec('progScnNouveau("ch1")');
-check('un scénario seul : en cours', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'encours');
+check('un scénario vide : en cours', run('progStatut(progItem(P,"ch1"))'), 'encours');
 exec('["C1","C2","C3","C4","C10","C11","C12"].forEach(c => progFixerNiveau("ch1", c, 2))');
-check('un scénario + un niveau par compétence prévue : complète', run('progStatut(progItem(P,"ch1"), progPrevues(P,0,progSequences(P,0)[0]))'), 'complete');
+exec('progScnMaj("ch1", 0, sc => { sc.titre = "Dépannage barrière"; })');
+check('un scénario renseigné : complète', run('progStatut(progItem(P,"ch1"))'), 'complete');
 check('bilan de l année', run('progBilan(P,0)'), { total: 3, completes: 1 });
 check('le plan est marqué à enregistrer', run('dirty.has("x")'), true);
 exec('progFixerNiveau("ch2", "C1", 3)');

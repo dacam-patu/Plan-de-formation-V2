@@ -112,13 +112,11 @@ function progCompsDe(p, yi, a){
 }
 /* "vide" | "encours" | "complete" : complète = au moins un scénario et un niveau pour
    chaque compétence prévue au plan. */
-function progStatut(it, prevues){
-  const scn = ((it.tps || []).length);
-  const nv = it.niveaux || {};
-  const notes = Object.keys(nv).length;
-  if(!scn && !notes) return "vide";
-  const tout = prevues.length ? prevues.every(c => nv[c]) : notes > 0;
-  return scn && tout ? "complete" : "encours";
+function progStatut(it){
+  const scn = (it.tps || []);
+  if(!scn.length) return "vide";
+  const rempli = scn.some(s => String(s.titre || "").trim() || (s.comps || []).length || String(s.mise || "").trim() || String(s.pb || "").trim());
+  return rempli ? "complete" : "encours";
 }
 /* Dernier niveau donné à cette compétence avant la séquence `a` (années précédentes comprises). */
 function progPrecedent(p, yi, a, code){
@@ -162,7 +160,7 @@ function progContexte(p, yi, a){
 }
 function progBilan(p, yi){
   const seqs = progSequences(p, yi);
-  const completes = seqs.filter(a => progStatut(progItem(p, a.id), progPrevues(p, yi, a)) === "complete").length;
+  const completes = seqs.filter(a => progStatut(progItem(p, a.id)) === "complete").length;
   return { total: seqs.length, completes };
 }
 
@@ -206,15 +204,12 @@ function progHtmlBarre(){
         y.rows.map(r => `<option value="${esc(r.id)}"${r === ref ? " selected" : ""}>${esc(r.label)}</option>`).join("")}</select></label>`
     : (ref ? `<span class="pg-ref">Séquences : ligne « ${esc(ref.label)} »</span>` : "");
   return `<div class="pg-barre">
-    <div class="tabs"><button class="tab${progOnglet === "seq" ? " active" : ""}" data-pg-onglet="seq">Séquences</button><button class="tab${progOnglet === "synth" ? " active" : ""}" data-pg-onglet="synth">Synthèse des compétences</button></div>
-    <div class="pg-avance" title="Une séquence est complète quand elle a au moins un scénario et un niveau pour chaque compétence prévue au plan"><span class="pg-jauge"><i style="width:${pct}%"></i></span><span id="pgAvanceTxt">${progTexteAvance(b)}</span></div>
+    <div class="pg-avance" title="Une séquence est complète quand elle contient au moins un scénario renseigné"><span class="pg-jauge"><i style="width:${pct}%"></i></span><span id="pgAvanceTxt">${progTexteAvance(b)}</span></div>
     <div class="spacer"></div>${choix}
-    ${progOnglet === "seq" && b.total ? `<button data-pg-act="deplier">${progOuvertes.size ? "Tout replier" : "Tout déplier"}</button>` : ""}
+    ${b.total ? `<button data-pg-act="deplier">${progOuvertes.size ? "Tout replier" : "Tout déplier"}</button>` : ""}
     <button data-pg-act="imprimer" title="Imprimer ou enregistrer en PDF">🖨 Imprimer</button>
-  </div>
-  <div class="pg-legende"><span>Niveau attendu en fin de séquence :</span>${
-    PROG_NIVEAUX.map(n => `<span class="pg-lg" title="${esc(n.aide)}"><b class="nv${n.n}">${n.n}</b>${esc(n.nom)}</span>`).join("")}
-    ${progModifiable() ? "" : `<span class="pg-lecture">🔒 Lecture seule</span>`}</div>`;
+    ${progModifiable() ? "" : `<span class="pg-lecture">🔒 Lecture seule</span>`}
+  </div>`;
 }
 
 function progHtmlNiveaux(a, comps, it, edit){
@@ -238,9 +233,8 @@ function progHtmlNiveaux(a, comps, it, edit){
 }
 
 function progHtmlCarte(a, y){
-  const it = progItem(plan, a.id), comps = progCompsDe(plan, activeYear, a), prevues = progPrevues(plan, activeYear, a);
-  const st = progStatut(it, prevues), s = progSemaines(y, a), ouverte = progOuvertes.has(a.id), edit = progModifiable() && !progImpr;
-  const mini = comps.filter(c => (it.niveaux || {})[c]).map(c => `<b class="nv${it.niveaux[c]}" title="${esc(compLabel(c))}">${esc(c)} ${it.niveaux[c]}</b>`).join("");
+  const it = progItem(plan, a.id);
+  const st = progStatut(it), s = progSemaines(y, a), ouverte = progOuvertes.has(a.id), edit = progModifiable() && !progImpr;
   const profs = (a.teachers || []).map(id => teacherById(id)).filter(Boolean)
     .map(t => `<span class="pg-prof" style="background:${esc(t.color || "#64748b")}" title="${esc(t.name)}">${esc(teacherInitials(t.name))}</span>`).join("");
   let corps = "";
@@ -249,10 +243,7 @@ function progHtmlCarte(a, y){
     corps = `<div class="pg-corps">
       ${ctx.length ? `<details class="pg-contexte"><summary>Ce que le plan prévoit sur ces semaines (${ctx.length} ligne${ctx.length > 1 ? "s" : ""})</summary><dl>${
         ctx.map(c => `<dt>${esc(c.label)}</dt><dd>${c.textes.map(esc).join("<br>")}</dd>`).join("")}</dl></details>` : ""}
-      <div class="pg-cols">
-        <div class="pg-main">${edit ? progHtmlScnEditor(it) : progHtmlTP(it, false)}</div>
-        ${progHtmlNiveaux(a, comps, it, edit)}
-      </div></div>`;
+      <div class="pg-main">${edit ? progHtmlScnEditor(it) : progHtmlTP(it, false)}</div></div>`;
   }
   const sous = (it.tps && it.tps[0] && it.tps[0].titre) || "";
   return `<section class="pg-carte st-${st}${ouverte ? " ouverte" : ""}" data-id="${esc(a.id)}" style="--c:${esc(a.color || "#94a3b8")}">
@@ -261,7 +252,6 @@ function progHtmlCarte(a, y){
       <span class="pg-sem">${esc(s.sem)}<small>${esc(s.dates)}</small></span>
       <span class="pg-titre">${esc(progTitre(a))}${!ouverte && sous ? `<small>${esc(sous)}</small>` : ""}</span>
       ${profs ? `<span class="pg-profs">${profs}</span>` : ""}
-      ${!ouverte && mini ? `<span class="pg-mini">${mini}</span>` : ""}
       <span class="pg-etat">${PROG_ETATS[st]}</span>
     </header>${corps}</section>`;
 }
@@ -301,7 +291,7 @@ function renderProgression(){
   const haut = v.scrollTop, seqs = progSequences(plan, activeYear);
   let h = progHtmlBarre();
   if(!seqs.length) h += `<div class="pg-vide"><h3>Aucune séquence pour cette année</h3><p class="hint">Une séquence correspond à une case d'une ligne du plan (par exemple « Thématiques » ou « Séquence »). ${canContent() ? "Choisissez cette ligne en haut à droite, ou créez d'abord des cases dans le plan." : "Demandez au responsable du plan de choisir cette ligne."}</p></div>`;
-  else h += progOnglet === "synth" ? progHtmlSynthese() : progHtmlSequences();
+  else h += progHtmlSequences();
   v.innerHTML = h;
   v.querySelectorAll("textarea").forEach(progAjusterHauteur);
   v.scrollTop = haut;
@@ -320,8 +310,8 @@ function progApresRender(){
 }
 
 function progImprimer(){
-  const avant = new Set(progOuvertes), onglet = progOnglet;
-  if(onglet === "seq") progSequences(plan, activeYear).forEach(a => progOuvertes.add(a.id));
+  const avant = new Set(progOuvertes);
+  progSequences(plan, activeYear).forEach(a => progOuvertes.add(a.id));
   progImpr = true; renderProgression();
   const t = $("#progTitreImpr"); if(t) t.textContent = "Progression — " + plan.name + " — " + plan.years[activeYear].label;
   document.body.classList.add("print-prog");
@@ -499,7 +489,7 @@ function progHtmlScnEditor(it){
         <span class="pg-scn-src" title="${importe ? "Importé depuis un fichier .scpro" : "Créé dans l'application"}">${importe ? "⬇ importé" : "✎ créé"}</span>
         <button type="button" class="pg-scn-gen" data-pg-act="sujetWord" data-i="${i}" title="Générer le sujet de TP en Word (.docx)">⬇ Word</button>
         <button type="button" class="pg-scn-gen" data-pg-act="sujetPrint" data-i="${i}" title="Aperçu imprimable → Enregistrer en PDF">🖨 PDF</button>
-        <button type="button" class="pg-scn-x" data-pg-act="retirerTP" data-i="${i}" title="Supprimer ce scénario">🗑</button>
+        <button type="button" class="pg-scn-x" data-pg-act="retirerTP" data-i="${i}" title="Supprimer ce scénario">🗑 Supprimer</button>
       </div>
       <div class="pg-scn-body">
         <div class="pg-rub"><h5>Secteur(s) d'activité</h5><div class="pg-secs">${sec}</div></div>
@@ -719,7 +709,6 @@ function progWire(){
   const basculer = id => { if(progOuvertes.has(id)) progOuvertes.delete(id); else progOuvertes.add(id); renderProgression(); };
   v.addEventListener("click", e => {
     const t = e.target;
-    const og = t.closest("[data-pg-onglet]"); if(og){ progOnglet = og.dataset.pgOnglet; renderProgression(); return; }
     const delT = t.closest("[data-del-tache]");
     if(delT){ const id = idDe(delT), i = +delT.dataset.scn, code = delT.dataset.delTache;
       progScnMaj(id, i, sc => { sc.taches = (sc.taches || []).filter(x => x !== code); }); renderProgression(); return; }
@@ -735,7 +724,8 @@ function progWire(){
       else if((quoi === "sujetWord" || quoi === "sujetPrint") && id){
         const it = progItem(plan, id), sc = it && it.tps && it.tps[+act.dataset.i];
         if(sc){ if(quoi === "sujetWord") progSujetWord(sc); else progSujetImprimer(sc); } }
-      else if(quoi === "retirerTP" && id){ const i = +act.dataset.i; progEcrire(id, it => { if(it.tps){ it.tps.splice(i, 1); if(!it.tps.length) delete it.tps; } }); renderProgression(); }
+      else if(quoi === "retirerTP" && id){ const i = +act.dataset.i;
+        if(window.confirm("Supprimer ce scénario ?")){ progEcrire(id, it => { if(it.tps){ it.tps.splice(i, 1); if(!it.tps.length) delete it.tps; } }); renderProgression(); } }
       else if(quoi === "deplier"){ if(progOuvertes.size) progOuvertes.clear(); else progSequences(plan, activeYear).forEach(a => progOuvertes.add(a.id)); renderProgression(); }
       else if(quoi === "reprendre" && id){
         const a = progSequences(plan, activeYear).find(x => x.id === id); if(!a) return;

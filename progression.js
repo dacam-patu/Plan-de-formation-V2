@@ -489,6 +489,7 @@ function progHtmlScnEditor(it){
         <span class="pg-scn-src" title="${importe ? "Importé depuis un fichier .scpro" : "Créé dans l'application"}">${importe ? "⬇ importé" : "✎ créé"}</span>
         <button type="button" class="pg-scn-gen" data-pg-act="sujetWord" data-i="${i}" title="Générer le sujet de TP en Word (.docx)">⬇ Word</button>
         <button type="button" class="pg-scn-gen" data-pg-act="sujetPrint" data-i="${i}" title="Aperçu imprimable → Enregistrer en PDF">🖨 PDF</button>
+        <button type="button" class="pg-scn-gen" data-pg-act="exportScpro" data-i="${i}" title="Exporter ce scénario en .scpro (réimportable dans l'application, pas dans CPRO)">⤓ .scpro</button>
         <button type="button" class="pg-scn-x" data-pg-act="retirerTP" data-i="${i}" title="Supprimer ce scénario">🗑 Supprimer</button>
       </div>
       <div class="pg-scn-body">
@@ -700,6 +701,32 @@ async function progSujetWord(sc){
   download(suj.nom + ".docx", zipStore(files), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
 }
 
+/* ---- Export .scpro (réimportable dans l'application) ----
+   Inverse de progScproToTP : on reconstruit le JSON au format CPRO et on le
+   préfixe d'une empreinte neutre. Le logiciel CPRO ne relira pas ce fichier
+   (sa signature est produite par son serveur) ; cette appli, si. */
+const PROG_SCPRO_EMPREINTE = "000000000000000000000000000000000000000000000000"; // 48 car., neutre
+function progScnVersScpro(sc){
+  const bloc = { liste: [] };
+  (sc.comps || []).forEach(c => {
+    const m = /^C(\d+)$/.exec(c); if(!m) return; const n = +m[1]; if(n < 1 || n > 13) return;
+    const code = "AA" + String.fromCharCode(64 + n) + "A";
+    if(!bloc.liste.includes(code)){ bloc.liste.push(code); bloc[code] = ((sc.criteres || {})[c] || []).slice(); }
+  });
+  const taches = (sc.taches || []).map(t => { const m = /^T\s*(\d+)-(\d+)$/.exec(t); return m ? "ZZ" + String.fromCharCode(64 + +m[1]) + String.fromCharCode(64 + +m[2]) : null; }).filter(Boolean);
+  return { titre: sc.titre || "", problematique: sc.pb || "", description: sc.mise || "",
+    connaissancesassociees: sc.savoirs || "", materielsinuse: sc.mat || "",
+    liensassocies: sc.liens || "", ressources: sc.ress || "",
+    competences: { competences: bloc, taches, domainechoice: (sc.secteurs || []).slice() } };
+}
+function progScnExportScpro(sc){
+  const payload = PROG_SCPRO_EMPREINTE + JSON.stringify(progScnVersScpro(sc));
+  const bytes = new TextEncoder().encode(payload);
+  let bin = ""; for(let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const nom = (typeof safe === "function" ? safe(sc.titre || "scenario") : "scenario");
+  download(nom + ".scpro", btoa(bin), "application/octet-stream");
+}
+
 /* Branchements (une fois, depuis wire()). Tout passe par délégation sur #progView. */
 function progWire(){
   const sw = $("#viewSwitch"), v = $("#progView"); if(!sw || !v) return;
@@ -721,9 +748,9 @@ function progWire(){
       if(quoi === "imprimer") progImprimer();
       else if(quoi === "importTP" && id) progChoisirFichiers(id);
       else if(quoi === "creerScenario" && id){ progScnNouveau(id); renderProgression(); }
-      else if((quoi === "sujetWord" || quoi === "sujetPrint") && id){
+      else if((quoi === "sujetWord" || quoi === "sujetPrint" || quoi === "exportScpro") && id){
         const it = progItem(plan, id), sc = it && it.tps && it.tps[+act.dataset.i];
-        if(sc){ if(quoi === "sujetWord") progSujetWord(sc); else progSujetImprimer(sc); } }
+        if(sc){ if(quoi === "sujetWord") progSujetWord(sc); else if(quoi === "sujetPrint") progSujetImprimer(sc); else progScnExportScpro(sc); } }
       else if(quoi === "retirerTP" && id){ const i = +act.dataset.i;
         if(window.confirm("Supprimer ce scénario ?")){ progEcrire(id, it => { if(it.tps){ it.tps.splice(i, 1); if(!it.tps.length) delete it.tps; } }); renderProgression(); } }
       else if(quoi === "deplier"){ if(progOuvertes.size) progOuvertes.clear(); else progSequences(plan, activeYear).forEach(a => progOuvertes.add(a.id)); renderProgression(); }

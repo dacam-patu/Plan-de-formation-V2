@@ -140,5 +140,19 @@ check('éditer : titre et secteur enregistrés', run('[P.progression.items.ch1.t
 check('liaison : compétences du scénario visibles dans la séquence', run('progCompsDe(P,0,progSequences(P,0)[0]).indexOf("C8") >= 0'), true);
 exec('delete P.progression');
 
+console.log('\n[F] Export .scpro (aller-retour dans l\'appli)');
+exec(`var scX = { titre:"Export test", secteurs:["D"], mise:"Contexte.", pb:"Mission 1\\nMission 2",
+  mat:"Multimètre", liens:"", ress:"Atelier", savoirs:"Loi d'Ohm",
+  comps:["C8","C9"], criteres:{ C8:["Diag OK"] }, taches:["T 4-2"] };
+  var jX = progScnVersScpro(scX); var tpX = progScproToTP(jX, "export");`);
+check('export : compétences -> AA?A', run('jX.competences.competences.liste'), ['AAHA', 'AAIA']);
+check('export : tâche "T 4-2" -> ZZDB', run('jX.competences.taches'), ['ZZDB']);
+check('export : secteurs -> domainechoice', run('jX.competences.domainechoice'), ['D']);
+check('aller-retour : compétences', run('tpX.comps'), ['C8', 'C9']);
+check('aller-retour : critères', run('tpX.criteres'), { C8: ['Diag OK'] });
+check('aller-retour : tâches', run('tpX.taches'), ['T 4-2']);
+check('aller-retour : secteurs', run('tpX.secteurs'), ['D']);
+check('aller-retour : textes conservés', run('[tpX.titre, tpX.pb, tpX.mat, tpX.savoirs]'), ['Export test', 'Mission 1\nMission 2', 'Multimètre', "Loi d'Ohm"]);
+
 console.log('\n' + (failures ? failures + ' verification(s) en echec' : 'Toutes les verifications passent'));
 process.exit(failures ? 1 : 0);

@@ -420,6 +420,36 @@ function progExportRows(){
 }
 function progExportTitre(){ return "Progression — " + plan.name + " — " + plan.years[activeYear].label; }
 
+/* Pages « scénario » ajoutées au PDF après le tableau : une par scénario. */
+function progPdfScenarios(){
+  const lignes = s => (typeof progLignesHtml === "function") ? progLignesHtml(s) : esc(s || "");
+  const rub = (t, c) => c ? `<div class="s-rub"><h3>${t}</h3><div>${c}</div></div>` : "";
+  const sheets = [];
+  progSequences(plan, activeYear).forEach(a => {
+    const it = progItem(plan, a.id);
+    (it.tps || []).forEach(sc => {
+      const secteur = (sc.secteurs || []).map(L => PROG_SECTEURS[L] ? PROG_SECTEURS[L][1] : L).join(", ");
+      const cr = Object.entries(sc.criteres || {});
+      const grille = cr.length
+        ? `<table class="s-grille"><thead><tr><th>Compétence</th><th>Indicateurs d'évaluation</th></tr></thead><tbody>${
+            cr.map(([c, ts]) => `<tr><td class="s-c"><b>${esc(c)}</b> ${esc((refOf(plan).comps.find(x => x.code === c) || {}).label || "")}</td><td>${ts.map(esc).join("<br>")}</td></tr>`).join("")}</tbody></table>`
+        : (sc.comps || []).map(c => `<span class="s-chip" title="${esc(compLabel(c))}">${esc(c)}</span>`).join("");
+      const taches = (sc.taches || []).length ? `<p>Tâches : ${(sc.taches || []).map(t => `<span title="${esc(tacheLabel(t))}">${esc(t)}</span>`).join(", ")}</p>` : "";
+      sheets.push(`<section class="scn-sheet">
+        <h2>${esc(sc.titre || "(sans titre)")}</h2>
+        <p class="s-seq">Séquence : ${esc(progTitre(a))}</p>
+        ${rub("Secteur(s) d'activité", esc(secteur))}
+        ${rub("Description du contexte / Mise en situation", lignes(sc.mise))}
+        ${rub("Problématique / Missions à réaliser", lignes(sc.pb))}
+        ${rub("Compétences et critères d'évaluation", grille + taches)}
+        ${rub("Connaissances associées", lignes(sc.savoirs))}
+        ${rub("Matériels et/ou logiciels utilisés", lignes(sc.mat))}
+      </section>`);
+    });
+  });
+  return sheets.join("");
+}
+
 /* PDF : fenêtre autonome, vrai tableau HTML, @page A3 paysage, couleurs forcées. */
 function progPdf(){
   const rows = progExportRows(), titre = progExportTitre();
@@ -440,7 +470,18 @@ function progPdf(){
     tr.jal td{background:#eef0f4;color:#475569;font-weight:600}
     .chip{display:inline-block;background:#eef2ff;color:#3730a3;font-weight:700;font-size:8pt;padding:0 4px;border-radius:4px;margin:0 2px 2px 0;white-space:nowrap}
     .pill{display:inline-block;min-width:16px;text-align:center;padding:1px 7px;border-radius:99px;font-weight:800}
-    .badge{display:inline-block;padding:1px 8px;border-radius:99px;font-weight:700;font-size:8.5pt}`;
+    .badge{display:inline-block;padding:1px 8px;border-radius:99px;font-weight:700;font-size:8.5pt}
+    .scn-sheet{break-before:page;max-width:250mm;margin:0 auto}
+    .scn-sheet h2{font-size:15pt;color:#1f3864;margin:0 0 1mm;border-bottom:2px solid #c7d2fe;padding-bottom:1mm}
+    .scn-sheet .s-seq{color:#475569;font-size:10pt;margin:0 0 4mm}
+    .s-rub{margin:0 0 4mm}
+    .s-rub h3{font-size:11pt;color:#1f3864;margin:0 0 1mm}
+    .s-rub p{margin:0}
+    table.s-grille{width:100%;border-collapse:collapse;table-layout:fixed}
+    .s-grille th,.s-grille td{border:1px solid #94a3b8;padding:3px 7px;font-size:9.5pt;text-align:left;vertical-align:top}
+    .s-grille thead th{background:#1f3864;color:#fff;font-size:9pt}
+    .s-grille td.s-c{width:85mm}
+    .s-chip{display:inline-block;background:#eef2ff;color:#3730a3;font-weight:700;font-size:9pt;padding:1px 6px;border-radius:5px;margin:0 3px 3px 0}`;
   const colgroup = `<colgroup><col class="c-sem"><col><col class="c-comp"><col class="c-prof"><col class="c-nb"><col class="c-niv"><col class="c-etat"></colgroup>`;
   const body = rows.map(r => {
     if(r.kind === "per") return `<tr class="per"><td colspan="7" style="background:${esc(r.couleur)};color:${textOn(r.couleur)}">${esc(r.titre)}</td></tr>`;
@@ -456,7 +497,8 @@ function progPdf(){
       + `<td><span class="badge" style="background:#${ec[0]};color:#${ec[1]}">${esc(r.etat)}</span></td></tr>`;
   }).join("");
   const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${esc(titre)}</title><style>${css}</style></head><body><h1>${esc(titre)}</h1>`
-    + `<table>${colgroup}<thead><tr><th>Semaines</th><th>Séquence</th><th>Compétences</th><th>Profs</th><th>Scénarios</th><th>Niveau visé</th><th>État</th></tr></thead><tbody>${body}</tbody></table></body></html>`;
+    + `<table>${colgroup}<thead><tr><th>Semaines</th><th>Séquence</th><th>Compétences</th><th>Profs</th><th>Scénarios</th><th>Niveau visé</th><th>État</th></tr></thead><tbody>${body}</tbody></table>`
+    + progPdfScenarios() + `</body></html>`;
   const w = window.open("", "_blank");
   if(!w){ alert("Autorisez les fenêtres pop-up pour générer le PDF."); return; }
   w.document.open(); w.document.write(html); w.document.close();

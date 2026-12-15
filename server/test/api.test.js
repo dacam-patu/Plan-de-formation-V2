@@ -390,6 +390,15 @@ function rawClient(base, call) {
     await envoi(bob, { seq1: { tps: [{ src: 's-car', auteur: 'carol@ex.fr', titre: 'TP de Carol' }], niveaux: { C1: 3 } } });
     check('l auteur supprime son propre scenario', !(await seq1()).tps.some(x => x.src === 's-bob'), (await seq1()).tps.map(x => x.src));
 
+    // Régression : un scénario SANS src (donnée ancienne) ne doit pas disparaître quand on en ajoute un autre
+    await envoi(bob, { seq1: { tps: [{ auteur: 'bob@ex.fr', titre: 'Ancien sans src' }], niveaux: { C1: 3 } } });
+    check('scenario sans src enregistre', (await seq1()).tps.some(x => !x.src && x.titre === 'Ancien sans src'), (await seq1()).tps);
+    await envoi(bob, { seq1: { tps: [{ auteur: 'bob@ex.fr', titre: 'Ancien sans src' }, { src: 'imp1', auteur: 'bob@ex.fr', titre: 'Importe' }], niveaux: { C1: 3 } } });
+    const itSansSrc = await seq1();
+    check('import : le scenario sans src n est pas supprime',
+      itSansSrc.tps.some(x => !x.src && x.titre === 'Ancien sans src') && itSansSrc.tps.some(x => x.src === 'imp1'),
+      itSansSrc.tps.map(x => x.titre + '/' + (x.src || 'sans-src')));
+
     await alice('DELETE', '/api/plans/' + PG);
   }
 

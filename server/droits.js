@@ -56,19 +56,25 @@ function activitesParId(data) {
 }
 function fusionScenarios(anciens, recus, email, peutSeq) {
   const jeControle = sc => { const a = String((sc && sc.auteur) || '').toLowerCase(); return a ? a === email : peutSeq; };
-  const parSrc = new Map();
-  anciens.forEach(sc => { if (objet(sc) && sc.src && !parSrc.has(sc.src)) parSrc.set(sc.src, sc); });
+  // Clé d'un scénario : son src s'il en a un, sinon une signature auteur+titre
+  // (données anciennes sans src). Ainsi un scénario sans src n'est jamais perdu
+  // lors de la fusion (il était auparavant ignoré, donc supprimé).
+  const cle = sc => sc.src ? 's:' + sc.src : 'n:' + String(sc.auteur || '').toLowerCase() + '|' + String(sc.titre || '').trim();
+  const parCle = new Map();
+  anciens.forEach(sc => { if (objet(sc)) { const k = cle(sc); if (!parCle.has(k)) parCle.set(k, sc); } });
   const res = [], pris = new Set();
   recus.forEach(sc => {
-    if (!objet(sc) || !sc.src || pris.has(sc.src)) return;
-    const anc = parSrc.get(sc.src);
-    if (!anc) { if (email && String(sc.auteur || '').toLowerCase() === email) { res.push(sc); pris.add(sc.src); } }  // nouveau : seulement le mien
-    else { res.push(jeControle(anc) ? sc : anc); pris.add(sc.src); }
+    if (!objet(sc)) return;
+    const k = cle(sc); if (pris.has(k)) return;
+    const anc = parCle.get(k);
+    if (!anc) { if (email && String(sc.auteur || '').toLowerCase() === email) { res.push(sc); pris.add(k); } }  // nouveau : seulement le mien
+    else { res.push(jeControle(anc) ? sc : anc); pris.add(k); }
   });
   anciens.forEach(sc => {
-    if (!objet(sc) || !sc.src || pris.has(sc.src)) return;
+    if (!objet(sc)) return;
+    const k = cle(sc); if (pris.has(k)) return;
     if (!jeControle(sc)) res.push(sc);          // pas à moi : conservé ; à moi et absent de l'envoi : retiré
-    pris.add(sc.src);
+    pris.add(k);
   });
   return res;
 }

@@ -371,6 +371,7 @@ function renderProgression(){
   let h = progHtmlBarre() + progHtmlAide();
   if(!seqs.length) h += `<div class="pg-vide"><h3>Aucune séquence pour cette année</h3><p class="hint">Une séquence correspond à une case d'une ligne du plan (par exemple « Thématiques » ou « Séquence »). ${canContent() ? "Choisissez cette ligne en haut à droite, ou créez d'abord des cases dans le plan." : "Demandez au responsable du plan de choisir cette ligne."}</p></div>`;
   else h += progHtmlSequences();
+  h += progHtmlScnFenetre();
   v.innerHTML = h;
   v.querySelectorAll("textarea").forEach(progAjusterHauteur);
   v.scrollTop = haut;
@@ -755,11 +756,14 @@ function progTacheComps(taches){
 
 /* Éditeur de scénarios « façon CPRO ». Chaque scénario n'est éditable que par son
    auteur ; ceux des collègues s'affichent en lecture (consultables, « par … »). */
-function progHtmlScnEditor(it, a){
-  const scns = (it && it.tps) || [];
+let progScnModal = null;  // scénario ouvert en fenêtre flottante : { id, i }
+
+/* Éditeur d'UN scénario (bloc complet), affiché dans la fenêtre flottante.
+   Auteur → éditable ; scénario d'un collègue → lecture seule. */
+function progHtmlScnEdit(sc, i, a){
+  if(!progScnEditable(sc, a)) return progHtmlTpUn(sc, i, { actions: true, auteur: true });
   const compsRef = refOf(plan).comps, tachesRef = refOf(plan).taches, ordre = compsRef.map(c => c.code);
-  const body = scns.map((sc, i) => {
-    if(!progScnEditable(sc, a)) return progHtmlTpUn(sc, i, { actions: true, auteur: true });
+  {
     const comps = (sc.comps || []).slice().sort((a, b) => ordre.indexOf(a) - ordre.indexOf(b));
     const taches = sc.taches || [], sugg = progTacheComps(taches);
     const sec = PROG_SECTEUR_LETTRES.split("").map(L =>
@@ -803,10 +807,44 @@ function progHtmlScnEditor(it, a){
         ${progHtmlFichiers(sc, true, i)}
       </div>
     </div>`;
+  }
+}
+
+/* Liste compacte des scénarios : une carte par scénario ; un clic l'ouvre en
+   fenêtre flottante (plus de dépliage en pleine page). */
+function progHtmlScnEditor(it, a){
+  const scns = (it && it.tps) || [];
+  const cartes = scns.map((sc, i) => {
+    const editable = progScnEditable(sc, a);
+    const importe = sc.src && !/^scn_/.test(sc.src);
+    const nom = editable ? "" : progAuteurNom(sc);
+    const cs = (sc.comps || []).map(c => `<i class="nv0" title="${esc(compLabel(c))}">${esc(c)}</i>`).join("");
+    return `<div class="pg-scn-carte" data-scn-ouvrir="${i}" tabindex="0" role="button" title="Ouvrir le scénario dans une fenêtre">
+        <span class="pg-scn-carte-ti">${esc(sc.titre || "(sans titre)")}</span>
+        ${cs ? `<span class="pg-tp-cs">${cs}</span>` : ""}
+        <span class="pg-scn-src">${importe ? "⬇ importé" : "✎ créé"}</span>
+        ${nom ? `<span class="pg-tp-auteur" title="Scénario d'un collègue — consultable">par ${esc(nom)}</span>` : ""}
+        <span class="pg-scn-carte-go">${editable ? "✎ Ouvrir" : "👁 Consulter"}</span>
+      </div>`;
   }).join("");
   return `<div class="pg-tps"><div class="pg-scn-bar"><h4>Scénarios <span>${scns.length}</span></h4>
       <div class="pg-scn-actions"><button type="button" data-pg-act="creerScenario">＋ Créer un scénario</button><button type="button" data-pg-act="importTP">⬇ Importer (.scpro)</button></div></div>
-    ${body || `<p class="hint">Aucun scénario. Créez-en un, ou importez un fichier .scpro de CPRO.</p>`}</div>`;
+    <div class="pg-scn-liste">${cartes || `<p class="hint">Aucun scénario. Créez-en un, ou importez un fichier .scpro de CPRO.</p>`}</div></div>`;
+}
+
+/* Fenêtre flottante (modale) pour éditer / consulter un scénario. */
+function progHtmlScnFenetre(){
+  if(progImpr || !progScnModal) return "";
+  const { id, i } = progScnModal;
+  const it = progItem(plan, id), sc = it && it.tps && it.tps[i];
+  const a = progSequences(plan, activeYear).find(x => x.id === id);
+  if(!sc || !a){ progScnModal = null; return ""; }
+  return `<div class="pg-modal-overlay" data-scn-overlay>
+    <div class="pg-modal" data-seq-id="${esc(id)}" role="dialog" aria-modal="true">
+      <div class="pg-modal-tete"><b title="${esc(progTitre(a))}">${esc(sc.titre || "(sans titre)")}</b>
+        <button type="button" class="pg-modal-x" data-scn-close title="Fermer (Échap)">✕</button></div>
+      <div class="pg-modal-corps">${progHtmlScnEdit(sc, i, a)}</div>
+    </div></div>`;
 }
 
 /* =========================================================================
@@ -1053,10 +1091,14 @@ function progWire(){
   const sw = $("#viewSwitch"), v = $("#progView"); if(!sw || !v) return;
   sw.addEventListener("click", e => { const b = e.target.closest("[data-vue]"); if(!b) return;
     if(progVue !== b.dataset.vue){ progVue = b.dataset.vue; closeDrawer(); render(); } });
-  const idDe = el => { const s = el.closest(".pg-carte"); return s ? s.dataset.id : null; };
+  const idDe = el => { const m = el.closest("[data-seq-id]"); if(m) return m.dataset.seqId; const s = el.closest(".pg-carte"); return s ? s.dataset.id : null; };
+  const fermerFenetre = () => { if(progScnModal){ progScnModal = null; renderProgression(); } };
   const basculer = id => { if(progOuvertes.has(id)) progOuvertes.delete(id); else progOuvertes.add(id); renderProgression(); };
   v.addEventListener("click", e => {
     const t = e.target;
+    if(t.closest("[data-scn-close]") || t.hasAttribute("data-scn-overlay")){ fermerFenetre(); return; }
+    const ouvrir = t.closest("[data-scn-ouvrir]");
+    if(ouvrir){ const id = idDe(ouvrir); if(id != null){ progScnModal = { id, i: +ouvrir.dataset.scnOuvrir }; renderProgression(); } return; }
     const delT = t.closest("[data-del-tache]");
     if(delT){ const id = idDe(delT), i = +delT.dataset.scn, code = delT.dataset.delTache;
       progScnMaj(id, i, sc => { sc.taches = (sc.taches || []).filter(x => x !== code); }); renderProgression(); return; }
@@ -1073,12 +1115,12 @@ function progWire(){
       else if(quoi === "ajouterFichiers" && id) progChoisirRessources(id, +act.dataset.i);
       else if(quoi === "retirerFichier" && id) progRetirerFichier(id, +act.dataset.i, act.dataset.fid);
       else if(quoi === "retirerImage" && id) progDefinirImage(id, +act.dataset.i, null);
-      else if(quoi === "creerScenario" && id){ progScnNouveau(id); renderProgression(); }
+      else if(quoi === "creerScenario" && id){ const ni = progScnNouveau(id); progScnModal = { id, i: ni }; renderProgression(); }
       else if((quoi === "sujetWord" || quoi === "sujetPrint" || quoi === "exportScpro") && id){
         const it = progItem(plan, id), sc = it && it.tps && it.tps[+act.dataset.i];
         if(sc){ if(quoi === "sujetWord") progSujetWord(sc); else if(quoi === "sujetPrint") progSujetImprimer(sc); else progScnExportScpro(sc); } }
       else if(quoi === "retirerTP" && id){ const i = +act.dataset.i;
-        if(window.confirm("Supprimer ce scénario ?")){ progEcrire(id, it => { if(it.tps){ it.tps.splice(i, 1); if(!it.tps.length) delete it.tps; } }); renderProgression(); } }
+        if(window.confirm("Supprimer ce scénario ?")){ progEcrire(id, it => { if(it.tps){ it.tps.splice(i, 1); if(!it.tps.length) delete it.tps; } }); progScnModal = null; renderProgression(); } }
       else if(quoi === "deplier"){ if(progOuvertes.size) progOuvertes.clear(); else progSequences(plan, activeYear).forEach(a => progOuvertes.add(a.id)); renderProgression(); }
       else if(quoi === "reprendre" && id){
         const a = progSequences(plan, activeYear).find(x => x.id === id); if(!a || !progPeutSeq(a)) return;
@@ -1104,7 +1146,11 @@ function progWire(){
       if(progFixerNiveau(id, code, cur === n ? 0 : n)) renderProgression(); return; }
     const tete = t.closest("[data-pg-bascule]"); if(tete) basculer(idDe(tete));
   });
-  v.addEventListener("keydown", e => { const tete = e.target.closest && e.target.closest("[data-pg-bascule]");
+  v.addEventListener("keydown", e => {
+    if(e.key === "Escape" && progScnModal){ e.preventDefault(); fermerFenetre(); return; }
+    const carte = e.target.closest && e.target.closest("[data-scn-ouvrir]");
+    if(carte && e.target === carte && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); const id = idDe(carte); if(id != null){ progScnModal = { id, i: +carte.dataset.scnOuvrir }; renderProgression(); } return; }
+    const tete = e.target.closest && e.target.closest("[data-pg-bascule]");
     if(tete && e.target === tete && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); basculer(idDe(tete)); } });
   /* Illustration d'un scénario : coller (Ctrl+V sur la zone) ou déposer une image. */
   v.addEventListener("paste", e => {

@@ -355,10 +355,20 @@ function progHtmlSynthese(){
     <div class="pg-synth-cadre"><table class="pg-synth"><thead><tr><th class="c0">Compétence</th>${tete}<th>Visé en fin d'année</th></tr></thead><tbody>${corps}</tbody></table></div>`;
 }
 
+/* Encart d'aide : rappelle qui peut modifier quoi (progression collaborative). */
+function progHtmlAide(){
+  return `<details class="pg-encart"><summary>ℹ️ Qui peut modifier quoi ? — progression collaborative</summary>
+    <ul>
+      <li><b>Séquences</b> : chacun remplit les séquences où il est <b>désigné</b> (ses initiales colorées sur la case du plan) — objectif, savoirs, évaluations et <b>niveaux visés</b>. Les éditeurs et responsables peuvent tout modifier.</li>
+      <li><b>Scénarios</b> : chaque scénario <b>appartient à son auteur</b>. Lui seul le modifie ou le supprime ; les collègues le <b>consultent</b>, téléchargent ses fichiers et génèrent le sujet (Word/PDF/.scpro).</li>
+      <li><b>Cases grisées</b> : une séquence où vous n'intervenez pas — en lecture seule.</li>
+      <li>Vos enregistrements <b>n'écrasent jamais</b> le travail d'un collègue, même en cas de modification simultanée.</li>
+    </ul></details>`;
+}
 function renderProgression(){
   const v = $("#progView"); if(!v || !plan) return;
   const haut = v.scrollTop, seqs = progSequences(plan, activeYear);
-  let h = progHtmlBarre();
+  let h = progHtmlBarre() + progHtmlAide();
   if(!seqs.length) h += `<div class="pg-vide"><h3>Aucune séquence pour cette année</h3><p class="hint">Une séquence correspond à une case d'une ligne du plan (par exemple « Thématiques » ou « Séquence »). ${canContent() ? "Choisissez cette ligne en haut à droite, ou créez d'abord des cases dans le plan." : "Demandez au responsable du plan de choisir cette ligne."}</p></div>`;
   else h += progHtmlSequences();
   v.innerHTML = h;

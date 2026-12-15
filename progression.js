@@ -412,7 +412,7 @@ function progExportTitre(){ return "Progression — " + plan.name + " — " + pl
 /* PDF : fenêtre autonome, vrai tableau HTML, @page A3 paysage, couleurs forcées. */
 function progPdf(){
   const rows = progExportRows(), titre = progExportTitre();
-  const css = `@page{size:A3 landscape;margin:10mm}
+  const css = `@page{size:A3 landscape;margin:5mm}
     *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     body{font:11pt/1.3 "Segoe UI",Arial,sans-serif;color:#1e293b;margin:0}
     h1{font-size:15pt;color:#4338ca;margin:0 0 5mm}

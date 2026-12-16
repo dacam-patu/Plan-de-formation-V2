@@ -305,6 +305,9 @@ function progHtmlCarte(a, y){
       <div class="pg-main">${edit ? progHtmlScnEditor(it, a) : progHtmlTP(it, false)}</div></div>`;
   }
   const sous = (it.tps && it.tps[0] && it.tps[0].titre) || "", nb = (it.tps || []).length;
+  const scnCell = nb
+    ? `<span class="pg-scncol">${(it.tps || []).map((sc, i) => `<span class="pg-scnli ${sc.fait ? "fait" : "todo"}" data-scn-ouvrir="${i}" tabindex="0" role="button" title="${sc.fait ? "Réalisé" : "Pas encore réalisé"} — cliquer pour ouvrir"><span class="pg-scndot" aria-hidden="true"></span>${esc(sc.titre || "(sans titre)")}</span>`).join("")}</span>`
+    : `<i class="pg-videcol">—</i>`;
   const niv = Object.values(it.niveaux || {}).reduce((m, v) => Math.max(m, v || 0), 0);
   const nivCell = niv ? `<span class="pg-nvpill nv${niv}" title="Niveau visé le plus haut : ${niv} – ${PROG_NIVEAUX[niv - 1].nom}">${niv}</span>` : `<i class="pg-videcol">—</i>`;
   const codes = progCompsDe(plan, activeYear, a);
@@ -318,7 +321,7 @@ function progHtmlCarte(a, y){
       <span class="pg-titre">${esc(progTitre(a))}${!ouverte && sous ? `<small>${esc(sous)}</small>` : ""}</span>
       <span class="pg-codes">${compsCell}</span>
       <span class="pg-profs">${profs || `<i class="pg-videcol">—</i>`}</span>
-      <span class="pg-nbscn" title="${nb} scénario${nb > 1 ? "s" : ""}">${nb ? nb : `<i class="pg-videcol">—</i>`}</span>
+      <span class="pg-nbscn" title="${nb} scénario${nb > 1 ? "s" : ""}">${scnCell}</span>
       <span class="pg-nivvise">${nivCell}</span>
       <span class="pg-etat">${PROG_ETATS[st]}</span>
     </header>${corps}</section>`;
@@ -414,6 +417,7 @@ function progExportRows(){
       codes: progCompsDe(plan, activeYear, a),
       profs: (a.teachers || []).map(id => teacherById(id)).filter(Boolean),
       nb: (it.tps || []).length,
+      scns: (it.tps || []).map(sc => ({ titre: sc.titre || "(sans titre)", fait: !!sc.fait })),
       niv: Object.values(it.niveaux || {}).reduce((m, v) => Math.max(m, v || 0), 0),
       etat: PROG_ETATS[st], st, couleur: a.color || "#94a3b8" };
   });
@@ -436,7 +440,7 @@ function progPdfScenarios(){
         : (sc.comps || []).map(c => `<span class="s-chip" title="${esc(compLabel(c))}">${esc(c)}</span>`).join("");
       const taches = (sc.taches || []).length ? `<p>Tâches : ${(sc.taches || []).map(t => `<span title="${esc(tacheLabel(t))}">${esc(t)}</span>`).join(", ")}</p>` : "";
       sheets.push(`<section class="scn-sheet">
-        <h2>${esc(sc.titre || "(sans titre)")}</h2>
+        <h2>${esc(sc.titre || "(sans titre)")} <span class="s-fait ${sc.fait ? "oui" : "non"}">${sc.fait ? "✓ Réalisé" : "○ Pas fait"}</span></h2>
         <p class="s-seq">Séquence : ${esc(progTitre(a))}</p>
         ${rub("Secteur(s) d'activité", esc(secteur))}
         ${rub("Description du contexte / Mise en situation", lignes(sc.mise))}
@@ -458,7 +462,7 @@ function progPdf(){
     body{font:11pt/1.3 "Segoe UI",Arial,sans-serif;color:#1e293b;margin:0}
     h1{font-size:15pt;color:#4338ca;margin:0 0 5mm}
     table{width:100%;border-collapse:collapse;table-layout:fixed}
-    col.c-sem{width:28mm}col.c-comp{width:72mm}col.c-prof{width:22mm}col.c-nb{width:24mm}col.c-niv{width:22mm}col.c-etat{width:26mm}
+    col.c-sem{width:26mm}col.c-comp{width:58mm}col.c-prof{width:18mm}col.c-nb{width:54mm}col.c-niv{width:20mm}col.c-etat{width:24mm}
     th,td{border:1px solid #bbb;padding:3px 6px;font-size:9.5pt;vertical-align:top;text-align:left;overflow-wrap:anywhere}
     thead th{background:#1f3864;color:#fff;font-size:8.5pt;text-transform:uppercase;letter-spacing:.03em;overflow-wrap:normal;word-break:keep-all}
     thead{display:table-header-group}
@@ -466,6 +470,9 @@ function progPdf(){
     td.sem small{display:block;color:#64748b}
     .seqname{font-weight:600}
     td.ctr{text-align:center}
+    td.scns .scn{display:block;font-size:9pt;line-height:1.35;overflow-wrap:anywhere}
+    td.scns .scn.fait{color:#166534;font-weight:600}
+    td.scns .scn.todo{color:#475569}
     tr.per td{font-weight:700;letter-spacing:.03em;text-transform:uppercase}
     tr.jal td{background:#eef0f4;color:#475569;font-weight:600}
     .chip{display:inline-block;background:#eef2ff;color:#3730a3;font-weight:700;font-size:8pt;padding:0 4px;border-radius:4px;margin:0 2px 2px 0;white-space:nowrap}
@@ -481,7 +488,9 @@ function progPdf(){
     .s-grille th,.s-grille td{border:1px solid #94a3b8;padding:3px 7px;font-size:9.5pt;text-align:left;vertical-align:top}
     .s-grille thead th{background:#1f3864;color:#fff;font-size:9pt}
     .s-grille td.s-c{width:85mm}
-    .s-chip{display:inline-block;background:#eef2ff;color:#3730a3;font-weight:700;font-size:9pt;padding:1px 6px;border-radius:5px;margin:0 3px 3px 0}`;
+    .s-chip{display:inline-block;background:#eef2ff;color:#3730a3;font-weight:700;font-size:9pt;padding:1px 6px;border-radius:5px;margin:0 3px 3px 0}
+    .s-fait{font-size:10pt;font-weight:700;padding:1px 9px;border-radius:99px;vertical-align:middle}
+    .s-fait.oui{background:#dcfce7;color:#166534}.s-fait.non{background:#f1f5f9;color:#64748b}`;
   const colgroup = `<colgroup><col class="c-sem"><col><col class="c-comp"><col class="c-prof"><col class="c-nb"><col class="c-niv"><col class="c-etat"></colgroup>`;
   const body = rows.map(r => {
     if(r.kind === "per") return `<tr class="per"><td colspan="7" style="background:${esc(r.couleur)};color:${textOn(r.couleur)}">${esc(r.titre)}</td></tr>`;
@@ -491,9 +500,12 @@ function progPdf(){
     const nc = PROG_NIV_COUL[r.niv];
     const niv = r.niv ? `<span class="pill" style="background:#${nc[0]};color:#${nc[1]}">${r.niv}</span>` : "—";
     const ec = PROG_ETAT_COUL[r.st] || PROG_ETAT_COUL.vide;
+    const scns = (r.scns && r.scns.length)
+      ? r.scns.map(s => `<span class="scn ${s.fait ? "fait" : "todo"}">${s.fait ? "✓" : "○"} ${esc(s.titre)}</span>`).join("")
+      : "—";
     return `<tr><td class="sem" style="border-left:4px solid ${esc(r.couleur)}">${esc(r.sem)}<small>${esc(r.dates)}</small></td>`
       + `<td class="seqname">${esc(r.titre)}</td><td>${codes}</td>`
-      + `<td class="ctr">${profs}</td><td class="ctr">${r.nb || "—"}</td><td class="ctr">${niv}</td>`
+      + `<td class="ctr">${profs}</td><td class="scns">${scns}</td><td class="ctr">${niv}</td>`
       + `<td><span class="badge" style="background:#${ec[0]};color:#${ec[1]}">${esc(r.etat)}</span></td></tr>`;
   }).join("");
   const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${esc(titre)}</title><style>${css}</style></head><body><h1>${esc(titre)}</h1>`
@@ -512,7 +524,7 @@ function progWord(){
   const hex = c => { const m = /^#?([0-9a-fA-F]{6})$/.exec(String(c || "").trim()); return m ? m[1].toUpperCase() : "FFFFFF"; };
   const run = (t, o) => { o = o || {}; return `<w:r><w:rPr>${o.b ? "<w:b/>" : ""}${o.sz ? `<w:sz w:val="${o.sz}"/><w:szCs w:val="${o.sz}"/>` : ""}${o.color ? `<w:color w:val="${o.color}"/>` : ""}</w:rPr><w:t xml:space="preserve">${esc(t || "")}</w:t></w:r>`; };
   const par = (inner, o) => { o = o || {}; return `<w:p><w:pPr>${o.align ? `<w:jc w:val="${o.align}"/>` : ""}<w:spacing w:before="10" w:after="10" w:line="240" w:lineRule="auto"/></w:pPr>${inner}</w:p>`; };
-  const COLS = [1800, 5600, 6600, 1800, 1500, 1700, 2100];
+  const COLS = [1700, 4800, 3600, 1400, 4600, 1400, 1900];
   const cell = (inner, o) => { o = o || {};
     const w = o.w != null ? o.w : COLS[o.i || 0];
     const borders = o.leftColor ? `<w:tcBorders><w:left w:val="single" w:sz="28" w:color="${o.leftColor}"/></w:tcBorders>` : "";
@@ -527,12 +539,15 @@ function progWord(){
     const codes = r.codes.length ? r.codes.join(" · ") : "—";
     const profs = r.profs.length ? r.profs.map(p => teacherInitials(p.name)).join("  ") : "—";
     const nc = PROG_NIV_COUL[r.niv], ec = PROG_ETAT_COUL[r.st] || PROG_ETAT_COUL.vide;
+    const scnPars = (r.scns && r.scns.length)
+      ? r.scns.map(s => par(run((s.fait ? "✓ " : "○ ") + s.titre, { sz: 15, b: !!s.fait, color: s.fait ? "166534" : "475569" }))).join("")
+      : par(run("—", { sz: 16, color: "64748B" }), { align: "center" });
     return `<w:tr>`
       + cell(semP, { i: 0, leftColor: hex(r.couleur) })
       + cell(par(run(r.titre, { b: true, sz: 18 })), { i: 1 })
       + cell(par(run(codes, { sz: 16, color: "3730A3" })), { i: 2 })
       + cell(par(run(profs, { sz: 16 }), { align: "center" }), { i: 3 })
-      + cell(par(run(r.nb ? String(r.nb) : "—", { sz: 18 }), { align: "center" }), { i: 4 })
+      + cell(scnPars, { i: 4 })
       + cell(par(run(r.niv ? String(r.niv) : "—", { b: true, sz: 20, color: r.niv ? nc[1].toUpperCase() : "64748B" }), { align: "center" }), { i: 5, fill: r.niv ? nc[0].toUpperCase() : undefined })
       + cell(par(run(r.etat, { b: true, sz: 16, color: ec[1].toUpperCase() }), { align: "center" }), { i: 6, fill: ec[0].toUpperCase() })
       + `</w:tr>`;
@@ -828,6 +843,7 @@ function progHtmlScnEdit(sc, i, a){
       <div class="pg-scn-head">
         <input class="pg-scn-ti" data-scn="${i}" data-f="titre" value="${esc(sc.titre || "")}" placeholder="Titre du scénario">
         <span class="pg-scn-src" title="${importe ? "Importé depuis un fichier .scpro" : "Créé dans l'application"}">${importe ? "⬇ importé" : "✎ créé"}</span>
+        <button type="button" class="pg-scn-fait${sc.fait ? " on" : ""}" data-pg-act="toggleFait" data-i="${i}" aria-pressed="${sc.fait ? "true" : "false"}" title="${sc.fait ? "Réalisé en classe — cliquer pour revenir à « pas fait »" : "Marquer ce scénario comme réalisé en classe"}">${sc.fait ? "✅ Réalisé" : "⬜ Pas fait"}</button>
         <button type="button" class="pg-scn-gen" data-pg-act="sujetWord" data-i="${i}" title="Générer le sujet de TP en Word (.docx)">⬇ Word</button>
         <button type="button" class="pg-scn-gen" data-pg-act="sujetPrint" data-i="${i}" title="Aperçu imprimable → Enregistrer en PDF">🖨 PDF</button>
         <button type="button" class="pg-scn-gen" data-pg-act="exportScpro" data-i="${i}" title="Exporter ce scénario en .scpro (réimportable dans l'application, pas dans CPRO)">⤓ .scpro</button>
@@ -861,7 +877,8 @@ function progHtmlScnEditor(it, a){
     const importe = sc.src && !/^scn_/.test(sc.src);
     const nom = editable ? "" : progAuteurNom(sc);
     const cs = (sc.comps || []).map(c => `<i class="nv0" title="${esc(compLabel(c))}">${esc(c)}</i>`).join("");
-    return `<div class="pg-scn-carte" data-scn-ouvrir="${i}" tabindex="0" role="button" title="Ouvrir le scénario dans une fenêtre">
+    return `<div class="pg-scn-carte ${sc.fait ? "fait" : "todo"}" data-scn-ouvrir="${i}" tabindex="0" role="button" title="Ouvrir le scénario dans une fenêtre">
+        <span class="pg-scn-etat" title="${sc.fait ? "Réalisé en classe" : "Pas encore réalisé"}">${sc.fait ? "✅" : "⬜"}</span>
         <span class="pg-scn-carte-ti">${esc(sc.titre || "(sans titre)")}</span>
         ${cs ? `<span class="pg-tp-cs">${cs}</span>` : ""}
         <span class="pg-scn-src">${importe ? "⬇ importé" : "✎ créé"}</span>
@@ -1158,6 +1175,7 @@ function progWire(){
       else if(quoi === "retirerFichier" && id) progRetirerFichier(id, +act.dataset.i, act.dataset.fid);
       else if(quoi === "retirerImage" && id) progDefinirImage(id, +act.dataset.i, null);
       else if(quoi === "creerScenario" && id){ const ni = progScnNouveau(id); progScnModal = { id, i: ni }; renderProgression(); }
+      else if(quoi === "toggleFait" && id){ progScnMaj(id, +act.dataset.i, sc => { sc.fait = !sc.fait; }); renderProgression(); }
       else if((quoi === "sujetWord" || quoi === "sujetPrint" || quoi === "exportScpro") && id){
         const it = progItem(plan, id), sc = it && it.tps && it.tps[+act.dataset.i];
         if(sc){ if(quoi === "sujetWord") progSujetWord(sc); else if(quoi === "sujetPrint") progSujetImprimer(sc); else progScnExportScpro(sc); } }
